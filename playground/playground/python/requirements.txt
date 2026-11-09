@@ -1,1 +1,2 @@
 websocket-client>=1.8,<2
+numpy>=1.24,<3

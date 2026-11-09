@@ -63,6 +63,25 @@ python3 actions/run_action.py nod --dry-run                # 只验证，不移�
 动作播放速度由 `--speed` 控制，不受网页速度滑块影响。
 完整格式与新增动作方法见 [actions/README.md](actions/README.md)。
 
+## Python 正运动学：六个角度 → 指尖 XYZ
+
+新增 `python/kinematics.py`，使用 NumPy 的 **4×4 齐次平移/旋转矩阵连乘**，从当前 URDF 读取关节安装位置和转轴。
+无需运行浏览器或 WebSocket：
+
+```bash
+python3 python/kinematics.py 0 0 0 0 0 0 --unit mm
+python3 python/kinematics.py 30 -20 40 -20 30 15 --unit mm
+python3 python/kinematics.py 0 0 0 0 0 0 --explain --matrix
+```
+
+Python 调用：`from kinematics import forward_kinematics`，然后 `x, y, z = forward_kinematics([q1, q2, q3, q4, q5, q6], unit="mm")`。
+将项目 `python` 目录加入模块搜索路径即可导入。角度单位为度，默认输出米，可选毫米。
+
+输出坐标相对于 **URDF 的 Base 原点和坐标轴**，不包含前端的显示旋转、15 倍缩放和摆放高度调整。
+URDF 没有指尖标记，默认采用活动手指 STL 局部 Z 最前端顶点包围框中心作为代表点，并支持 `--tip-offset X Y Z`（始终为米）自定义。
+该点与 6 号关节原点、两指夹持中心不同，属于模型几何定义，未经实物标定。
+完整矩阵推导、六个关节的具体变换、坐标定义和示例见 [python/KINEMATICS.md](python/KINEMATICS.md)。
+
 ## 接入自己的 Python 程序
 
 可将 `python/arm_client.py` 复制到你自己的程序目录，或将本项目的 `python` 目录加入模块搜索路径：
