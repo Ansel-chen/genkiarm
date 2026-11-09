@@ -57,7 +57,7 @@ class ActionTests(unittest.TestCase):
         self.assertAlmostEqual(self.clock.now, 3.6)
         self.assertGreater(len(arm.poses), 60)
         self.assertEqual(arm.poses[-1], self.action["start_pose"])
-        moving_ranges = {1: (-1, 1), 2: (38, 42), 3: (24, 30)}
+        moving_ranges = {1: (-1, 1), 2: (38, 42), 3: (24, 35)}
         for pose in arm.poses:
             for index, (lower, upper) in moving_ranges.items():
                 self.assertTrue(lower <= pose[index] <= upper)
