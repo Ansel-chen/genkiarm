@@ -1,9 +1,9 @@
 {
   "name": "点头",
-  "description": "2 号大臂归零，4 号腕部俯仰在正角度 20～40 度之间连续点头，不额外停留。",
-  "start_pose": [0, 0, 40, 20, 0, 0],
+  "description": "大臂小幅摆动、小臂跟随、腕部主导，三个关节同步连续点头，不额外停留。",
+  "start_pose": [0, -4, 34, 20, 0, 0],
   "keyframes": [
-    { "label": "低头", "angles": [0, 0, 40, 40, 0, 0], "duration": 1.0, "hold": 0 },
-    { "label": "抬头", "angles": [0, 0, 40, 20, 0, 0], "duration": 1.0, "hold": 0 }
+    { "label": "协同低头", "angles": [0, 4, 46, 40, 0, 0], "duration": 0.9, "hold": 0 },
+    { "label": "协同抬头", "angles": [0, -4, 34, 20, 0, 0], "duration": 1.1, "hold": 0 }
   ]
 }

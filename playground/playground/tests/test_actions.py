@@ -44,18 +44,22 @@ class ActionTests(unittest.TestCase):
         self.time_patch.start()
         self.addCleanup(self.time_patch.stop)
 
-    def test_three_cycles_are_closed_and_only_wrist_moves(self):
+    def test_three_cycles_are_closed_and_arm_joints_move_together(self):
         arm = FakeArm()
         result = run_action.play_action(arm, self.action, cycles=3)
         self.assertEqual(result, self.action["start_pose"])
         self.assertAlmostEqual(self.clock.now, 6.0)
         self.assertGreater(len(arm.poses), 100)
         self.assertEqual(arm.poses[-1], self.action["start_pose"])
+        moving_ranges = {1: (-4, 4), 2: (34, 46), 3: (20, 40)}
         for pose in arm.poses:
-            self.assertTrue(20 <= pose[3] <= 40)
-            self.assertEqual(pose[1], 0)
-            for index in [0, 1, 2, 4, 5]:
+            for index, (lower, upper) in moving_ranges.items():
+                self.assertTrue(lower <= pose[index] <= upper)
+            for index in [0, 4, 5]:
                 self.assertEqual(pose[index], self.action["start_pose"][index])
+        for index, (lower, upper) in moving_ranges.items():
+            self.assertEqual(min(pose[index] for pose in arm.poses), lower)
+            self.assertEqual(max(pose[index] for pose in arm.poses), upper)
 
     def test_speed_scales_duration_and_preserves_endpoint(self):
         arm = FakeArm()
