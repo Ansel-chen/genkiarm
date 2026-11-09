@@ -39,14 +39,15 @@ python python/arm_client.py --demo --duration 10 --hz 20
 python python/arm_client.py --url ws://127.0.0.1:5174/servo-ws 30 -20 40 -20 30 15
 ```
 
-## 动作库：点头和循环播放
+## 动作库：点头、鞠躬和循环播放
 
-动作统一存放在 `actions/` 文件夹，目前包含 `nod.json`（点头）。
+动作统一存放在 `actions/` 文件夹，目前包含 `nod.json`（小幅点头）和 `bow.json`（鞠躬）。
 打开仿真网页后，在本目录运行：
 
 ```bash
 python3 actions/run_action.py --list                       # 列出动作
 python3 actions/run_action.py nod --cycles 3               # 点头三次
+python3 actions/run_action.py bow --cycles 1               # 鞠躬一次，最低点停 0.6 秒
 python3 actions/run_action.py nod --cycles 0               # 无限循环，Ctrl+C 停止
 python3 actions/run_action.py nod --cycles 3 --speed 0.5   # 半速点头三次
 python3 actions/run_action.py nod --dry-run                # 只验证，不移动
@@ -55,8 +56,9 @@ python3 actions/run_action.py nod --dry-run                # 只验证，不移�
 默认连接 `ws://127.0.0.1:5173/servo-ws`。**务必与正在看的网页端口一致**，
 其他端口通过 `--url ws://127.0.0.1:实际端口/servo-ws` 指定。
 `--cycles` 默认 1、0 为无限循环；`--speed` 是速度倍率，默认 1；`--hz` 默认 20。
-点头时 2、3、4 号关节同步配合：大臂在 -4°～4° 之间小幅摆动，小臂在 34°～46° 之间跟随，腕部保持 20°～40° 的主要点头幅度。
-低头 0.9 秒、抬头 1.1 秒，中间不额外停留，一次默认约 2 秒；1、5、6 号关节保持 0°。
+小幅点头：大臂 -1°～1°、小臂 38°～42°、腕部 24°～30°，低头 0.55 秒、抬头 0.65 秒，中途不停留，一次约 1.2 秒。
+鞠躬保留原来的大幅度动作：大臂 -4°～4°、小臂 34°～46°、腕部 20°～40°，俯身 0.9 秒、最低点停 0.6 秒、起身 1.1 秒，一次约 2.6 秒。
+两种动作均由 2、3、4 号关节同步配合，1、5、6 号关节保持 0°；`--speed` 会同时缩放运动和停留时间。
 开始时会直接切换到动作定义的预备姿态，后续动作按关键帧插值运动。
 动作播放速度由 `--speed` 控制，不受网页速度滑块影响。
 完整格式与新增动作方法见 [actions/README.md](actions/README.md)。

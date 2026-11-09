@@ -1,0 +1,9 @@
+{
+  "name": "鞠躬",
+  "description": "保留原大幅度协同俯身动作，最低点停留 0.6 秒再起身。",
+  "start_pose": [0, -4, 34, 20, 0, 0],
+  "keyframes": [
+    { "label": "俯身并停留", "angles": [0, 4, 46, 40, 0, 0], "duration": 0.9, "hold": 0.6 },
+    { "label": "起身", "angles": [0, -4, 34, 20, 0, 0], "duration": 1.1, "hold": 0 }
+  ]
+}

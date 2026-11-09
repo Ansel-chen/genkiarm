@@ -13,19 +13,23 @@ import run_action
 class Clock:
     def __init__(self):
         self.now = 0.0
+        self.sleeps = []
 
     def monotonic(self):
         return self.now
 
     def sleep(self, seconds):
+        self.sleeps.append((self.now, seconds))
         self.now += seconds
 
 
 class FakeArm:
-    def __init__(self, status="applied", stop_after=None):
+    def __init__(self, status="applied", stop_after=None, clock=None):
         self.poses = []
         self.status = status
         self.stop_after = stop_after
+        self.clock = clock
+        self.samples = []
 
     def set_angles(self, angles, *, smooth):
         if self.stop_after is not None and len(self.poses) >= self.stop_after:
@@ -33,6 +37,8 @@ class FakeArm:
         if smooth:
             raise AssertionError("动作已插值，不能再次启用浏览器平滑。")
         self.poses.append(list(angles))
+        if self.clock is not None:
+            self.samples.append((self.clock.monotonic(), list(angles)))
         return {"status": self.status}
 
 
@@ -48,10 +54,10 @@ class ActionTests(unittest.TestCase):
         arm = FakeArm()
         result = run_action.play_action(arm, self.action, cycles=3)
         self.assertEqual(result, self.action["start_pose"])
-        self.assertAlmostEqual(self.clock.now, 6.0)
-        self.assertGreater(len(arm.poses), 100)
+        self.assertAlmostEqual(self.clock.now, 3.6)
+        self.assertGreater(len(arm.poses), 60)
         self.assertEqual(arm.poses[-1], self.action["start_pose"])
-        moving_ranges = {1: (-4, 4), 2: (34, 46), 3: (20, 40)}
+        moving_ranges = {1: (-1, 1), 2: (38, 42), 3: (24, 30)}
         for pose in arm.poses:
             for index, (lower, upper) in moving_ranges.items():
                 self.assertTrue(lower <= pose[index] <= upper)
@@ -64,8 +70,23 @@ class ActionTests(unittest.TestCase):
     def test_speed_scales_duration_and_preserves_endpoint(self):
         arm = FakeArm()
         run_action.play_action(arm, self.action, cycles=2, speed=2)
-        self.assertAlmostEqual(self.clock.now, 2.0)
+        self.assertAlmostEqual(self.clock.now, 1.2)
         self.assertEqual(arm.poses[-1], self.action["start_pose"])
+
+    def test_bow_preserves_large_pose_and_holds_at_bottom_before_rising(self):
+        action = run_action.load_action(run_action.ACTION_DIR / "bow.json")
+        arm = FakeArm(clock=self.clock)
+        run_action.play_action(arm, action)
+        bottom = [0, 4, 46, 40, 0, 0]
+        self.assertAlmostEqual(self.clock.now, 2.6)
+        self.assertEqual(arm.poses[-1], [0, -4, 34, 20, 0, 0])
+        holds = [(began, duration) for began, duration in self.clock.sleeps if duration > 0.1]
+        self.assertEqual(len(holds), 1)
+        self.assertAlmostEqual(holds[0][0], 0.9)
+        self.assertAlmostEqual(holds[0][1], 0.6)
+        bottom_times = [when for when, pose in arm.samples if pose == bottom]
+        self.assertAlmostEqual(bottom_times[0], 0.9)
+        self.assertAlmostEqual(bottom_times[-1], 1.5)
 
     def test_changing_joints_share_progress_and_exact_endpoint(self):
         arm = FakeArm()
