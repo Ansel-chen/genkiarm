@@ -52,7 +52,7 @@ class ActionTests(unittest.TestCase):
         self.assertGreater(len(arm.poses), 100)
         self.assertEqual(arm.poses[-1], self.action["start_pose"])
         for pose in arm.poses:
-            self.assertTrue(-40 <= pose[3] <= 0)
+            self.assertTrue(20 <= pose[3] <= 40)
             for index in [0, 1, 2, 4, 5]:
                 self.assertEqual(pose[index], self.action["start_pose"][index])
 
