@@ -48,18 +48,19 @@ class ActionTests(unittest.TestCase):
         arm = FakeArm()
         result = run_action.play_action(arm, self.action, cycles=3)
         self.assertEqual(result, self.action["start_pose"])
-        self.assertAlmostEqual(self.clock.now, 7.8)
+        self.assertAlmostEqual(self.clock.now, 6.0)
         self.assertGreater(len(arm.poses), 100)
         self.assertEqual(arm.poses[-1], self.action["start_pose"])
         for pose in arm.poses:
             self.assertTrue(20 <= pose[3] <= 40)
+            self.assertEqual(pose[1], 0)
             for index in [0, 1, 2, 4, 5]:
                 self.assertEqual(pose[index], self.action["start_pose"][index])
 
     def test_speed_scales_duration_and_preserves_endpoint(self):
         arm = FakeArm()
         run_action.play_action(arm, self.action, cycles=2, speed=2)
-        self.assertAlmostEqual(self.clock.now, 2.6)
+        self.assertAlmostEqual(self.clock.now, 2.0)
         self.assertEqual(arm.poses[-1], self.action["start_pose"])
 
     def test_changing_joints_share_progress_and_exact_endpoint(self):
