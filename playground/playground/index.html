@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
     <head>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
         <meta charset="utf-8"/>
@@ -197,6 +197,49 @@
                 padding: 10px;
                 background: rgba(255, 255, 255, 0.1);
                 border-radius: 6px;
+            }
+
+            #servoAngleFields {
+                border: 0;
+                padding: 0;
+                margin: 0;
+                min-width: 0;
+            }
+
+            .servo-angle-row { margin-bottom: 12px; }
+            .servo-angle-heading, .servo-angle-inputs, .servo-angle-actions {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .servo-angle-heading { justify-content: space-between; margin-bottom: 5px; }
+            .servo-angle-heading label { font-size: 14px; font-weight: bold; }
+            .servo-angle-heading span { font-size: 12px; color: #bbd9e6; }
+            .servo-angle-inputs input[type="range"] { flex: 1; min-width: 0; accent-color: #42a5f5; }
+            .servo-angle-inputs input[type="number"] {
+                width: 64px;
+                padding: 5px;
+                border: 1px solid #90a4ae;
+                border-radius: 4px;
+                font-size: 14px;
+            }
+            .servo-angle-inputs input:invalid { border-color: #ff8a80; }
+            .servo-angle-actions button {
+                flex: 1;
+                padding: 9px;
+                border: 0;
+                border-radius: 4px;
+                background: #1976d2;
+                color: white;
+                cursor: pointer;
+                font-size: 14px;
+            }
+            .servo-angle-actions button[type="button"] { background: #455a64; }
+            #servoAngleFields:disabled { opacity: 0.5; }
+            #servoAngleFields:disabled button { cursor: not-allowed; }
+            #servoAngleStatus { font-size: 12px; line-height: 1.6; color: #cfd8dc; margin-bottom: 0; }
+            @media (max-width: 420px) {
+                .control-panel { left: 10px; bottom: 10px; max-width: calc(100vw - 50px); max-height: calc(100dvh - 50px); }
             }
 
             .speed-control label {
@@ -530,8 +573,26 @@
 
             <!-- Control methods section with collapsible panels -->
             <div class="control-methods">
+                <div class="collapsible open" id="servoAngleSection">
+                    <div class="collapsible-header">
+                        <span>六舵机角度控制 · 仿真</span>
+                        <span class="collapsible-icon">▼</span>
+                    </div>
+                    <div class="collapsible-content">
+                        <form id="servoAngleForm">
+                            <fieldset id="servoAngleFields" disabled>
+                                <div id="servoAngleRows"></div>
+                                <div class="servo-angle-actions">
+                                    <button type="submit">执行角度</button>
+                                    <button type="button" id="resetServoAngles">全部归零</button>
+                                </div>
+                            </fieldset>
+                            <p id="servoAngleStatus" role="status" aria-live="polite">正在加载机械臂模型…</p>
+                        </form>
+                    </div>
+                </div>
                 <!-- Keyboard Controls -->
-                <div class="collapsible open" id="keyboardControlSection">
+                <div class="collapsible" id="keyboardControlSection">
                     <div class="collapsible-header">
                         <span>键盘控制</span>
                         <span class="collapsible-icon">▼</span>

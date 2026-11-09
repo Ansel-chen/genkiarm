@@ -23,13 +23,15 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import URDFLoader from 'urdf-loader';
 // 导入控制工具函数
-import { setupKeyboardControls, setupControlPanel } from './robotControls.js';
+import { setupKeyboardControls, setupControlPanel, isRealRobotConnected } from './robotControls.js';
+import { setupServoAngleControls } from './servoAngleControls.js';
 
 // 声明为全局变量
 let scene, camera, renderer, controls;
 // 将robot设为全局变量，便于其他模块访问
 window.robot = null;
 let keyboardUpdate;
+let servoAngleControls;
 
 init();
 render();
@@ -149,7 +151,8 @@ function init() {
       scene.add(window.robot);
 
       // Initialize keyboard controls
-      keyboardUpdate = setupKeyboardControls(window.robot);
+      servoAngleControls = setupServoAngleControls(window.robot, () => !isRealRobotConnected());
+      keyboardUpdate = setupKeyboardControls(window.robot, () => servoAngleControls.cancel());
     };
   }
 
@@ -194,13 +197,14 @@ function onResize() {
   camera.updateProjectionMatrix();
 }
 
-function render() {
+function render(time = 0) {
   requestAnimationFrame(render);
   
   // Update joint positions based on keyboard input
   if (keyboardUpdate) {
     keyboardUpdate();
   }
+  servoAngleControls?.update(time);
   
   renderer.render(scene, camera);
 }

@@ -1,4 +1,5 @@
 import { MathUtils } from 'three';
+import { SERVO_JOINTS } from './servoAngleControls.js';
 // Import feetech SDK for real servo control
 import { 
   PortHandler, 
@@ -23,6 +24,10 @@ import {
 let portHandler = null;
 let packetHandler = null;
 let isConnectedToRealRobot = false;
+
+export function isRealRobotConnected() {
+  return isConnectedToRealRobot;
+}
 
 // 存储真实舵机的当前位置
 let servoCurrentPositions = {
@@ -160,7 +165,7 @@ function isJointWithinLimits(joint, newValue) {
  * @param {Object} robot - 要控制的机器人对象
  * @returns {Function} 用于在渲染循环中更新关节的函数
  */
-export function setupKeyboardControls(robot) {
+export function setupKeyboardControls(robot, onJointInput = () => {}) {
   const keyState = {};
   // Get the keyboard control section element
   const keyboardControlSection = document.getElementById('keyboardControlSection');
@@ -187,8 +192,7 @@ export function setupKeyboardControls(robot) {
   };
   
   // 获取机器人实际的关节名称
-  const jointNames = robot && robot.joints ? 
-    Object.keys(robot.joints).filter(name => robot.joints[name].jointType !== 'fixed') : [];
+  const jointNames = SERVO_JOINTS.map(({ name }) => name);
   console.log('Available joints:', jointNames);
   
   // Function to set the div as active
@@ -209,7 +213,11 @@ export function setupKeyboardControls(robot) {
   };
   
   window.addEventListener('keydown', (e) => {
+    // 输入角度和操作表单时，数字键不能同时驱动关节。
+    if (e.target instanceof Element && e.target.closest('input, textarea, select, button, [contenteditable]')) return;
     const key = e.key.toLowerCase();
+    if (!keyMappings[key] || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
     keyState[key] = true;
     
     // Add visual styling to show pressed key
@@ -232,6 +240,14 @@ export function setupKeyboardControls(robot) {
       keyElement.classList.remove('key-pressed');
     }
   });
+
+  function clearKeys() {
+    Object.keys(keyState).forEach(key => { keyState[key] = false; });
+    document.querySelectorAll('.key-pressed').forEach(element => element.classList.remove('key-pressed'));
+  }
+  window.addEventListener('blur', clearKeys);
+  document.addEventListener('focusin', clearKeys);
+  document.addEventListener('visibilitychange', clearKeys);
 
   // 添加速度控制功能
   if (speedControl) {
@@ -256,6 +272,7 @@ export function setupKeyboardControls(robot) {
     // 处理每个按键映射
     Object.keys(keyState).forEach(key => {
       if (keyState[key] && keyMappings[key]) {
+        onJointInput();
         keyPressed = true;
         const { jointIndex, direction } = keyMappings[key];
         
