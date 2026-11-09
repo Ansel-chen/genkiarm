@@ -25,6 +25,7 @@ import URDFLoader from 'urdf-loader';
 // 导入控制工具函数
 import { setupKeyboardControls, setupControlPanel, isRealRobotConnected } from './robotControls.js';
 import { setupServoAngleControls } from './servoAngleControls.js';
+import { setupServoWebSocketClient } from './servoWebSocketClient.js';
 
 // 声明为全局变量
 let scene, camera, renderer, controls;
@@ -153,6 +154,7 @@ function init() {
       // Initialize keyboard controls
       servoAngleControls = setupServoAngleControls(window.robot, () => !isRealRobotConnected());
       keyboardUpdate = setupKeyboardControls(window.robot, () => servoAngleControls.cancel());
+      setupServoWebSocketClient(servoAngleControls);
     };
   }
 

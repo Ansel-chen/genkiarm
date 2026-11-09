@@ -238,6 +238,8 @@
             #servoAngleFields:disabled { opacity: 0.5; }
             #servoAngleFields:disabled button { cursor: not-allowed; }
             #servoAngleStatus { font-size: 12px; line-height: 1.6; color: #cfd8dc; margin-bottom: 0; }
+            .servo-websocket-info { font-size: 12px; line-height: 1.6; color: #bbd9e6; margin-top: 10px; }
+            #servoWebSocketAddress { display: block; overflow-wrap: anywhere; user-select: all; }
             @media (max-width: 420px) {
                 .control-panel { left: 10px; bottom: 10px; max-width: calc(100vw - 50px); max-height: calc(100dvh - 50px); }
             }
@@ -589,6 +591,10 @@
                             </fieldset>
                             <p id="servoAngleStatus" role="status" aria-live="polite">正在加载机械臂模型…</p>
                         </form>
+                        <div class="servo-websocket-info">
+                            <div id="servoWebSocketStatus" role="status" aria-live="polite">WebSocket 等待模型加载…</div>
+                            <code id="servoWebSocketAddress"></code>
+                        </div>
                     </div>
                 </div>
                 <!-- Keyboard Controls -->

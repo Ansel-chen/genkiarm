@@ -43,6 +43,9 @@ build/Release
 
 # Dependency directories
 node_modules/
+.venv/
+__pycache__/
+*.pyc
 jspm_packages/
 
 # Snowpack dependency directory (https://snowpack.dev/)

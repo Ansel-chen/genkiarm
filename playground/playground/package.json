@@ -1,15 +1,17 @@
 {
 	"type": "module",
 	"scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
-  "devDependencies": {
-    "vite": "^6.2.2"
-  },
+		"dev": "vite",
+		"build": "vite build",
+		"preview": "vite preview",
+		"test": "node --test tests/*.test.js"
+	},
+	"devDependencies": {
+		"vite": "^6.2.2"
+	},
 	"dependencies": {
 		"three": "^0.174.0",
-		"urdf-loader": "^0.12.4"
+		"urdf-loader": "^0.12.4",
+		"ws": "^8.22.2"
 	}
 }

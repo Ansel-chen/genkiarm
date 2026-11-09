@@ -1,4 +1,118 @@
-# Bambot Player
+# 六舵机机械臂仿真器
+
+支持手动角度输入、键盘控制，以及外部 Python 程序通过 WebSocket 更新浏览器里的 3D 模型。
+
+## 快速启动
+
+在本 README 所在目录（`playground/playground`）执行：
+
+```bash
+npm install
+npm run dev
+```
+
+打开终端输出的网页地址，等待模型加载。**这一个命令同时启动网页和 WebSocket 服务，无需另开转发程序。**
+默认网页地址为 `http://localhost:5173/`，WebSocket 为 `ws://127.0.0.1:5173/servo-ws`。
+端口占用时 Vite 会选择下一个端口，以终端和网页面板显示的实际地址为准，Python 的 `--url` 也要同步修改。
+
+Python 依赖建议安装在虚拟环境中：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r python/requirements.txt
+```
+
+打开网页后，在另一个终端发送六个角度（顺序为底座到夹爪）：
+
+```bash
+# 默认立即更新，可用于连续姿态同步
+python python/arm_client.py 30 -20 40 -20 30 15
+
+# 按网页速度设置平滑运动
+python python/arm_client.py --smooth 30 -20 40 -20 30 15
+
+# 连续运动演示：20 Hz，10 秒，结束后归零
+python python/arm_client.py --demo --duration 10 --hz 20
+
+# 如果实际网页使用 5174 端口
+python python/arm_client.py --url ws://127.0.0.1:5174/servo-ws 30 -20 40 -20 30 15
+```
+
+## 接入自己的 Python 程序
+
+可将 `python/arm_client.py` 复制到你自己的程序目录，或将本项目的 `python` 目录加入模块搜索路径：
+
+```python
+from arm_client import ArmClient
+
+with ArmClient("ws://127.0.0.1:5173/servo-ws") as arm:
+    result = arm.set_angles([30, -20, 40, -20, 30, 15])
+    print(result)  # status=applied 表示至少一个浏览器已实际应用关节角度
+
+    # 你的采集/计算循环里可以反复调用，保持同一条连接
+    result = arm.set_angles([0, 10, -20, 30, -40, 50], smooth=True)
+    # status=scheduled 表示浏览器已接受并开始平滑运动，不代表已经到达终点
+```
+
+角度单位是**度**，每条命令都包含完整六个角度，范围 **-90～90**，有效输入统一四舍五入到 0.1°。
+默认 `smooth=False`，新角度直接覆盖当前姿态和未完成的运动；连续发送不会累积动画队列。
+`smooth=True` 时采用网页“速度控制”的设置，后来的命令替换前一个目标。
+客户端同步等待执行确认，适合在同一线程中顺序调用；连续示例以 20 Hz 为目标频率，实际吞吐取决于网络、浏览器与确认往返耗时。
+
+### WebSocket 协议
+
+拓扑：`外部 Python → Vite 内置 WebSocket 转发 → 浏览器 → 六个 URDF 关节`。
+控制程序连接 `/servo-ws`；浏览器自动连接同一路径的 `?role=viewer`。
+Python 示例使用 [websocket-client](https://websocket-client.readthedocs.io/en/latest/examples.html)，服务端使用 [ws](https://github.com/websockets/ws)。
+
+发送 JSON 文本：
+
+```json
+{"type":"set_angles","id":"pose-001","angles":[30,-20,40,-20,30,15],"smooth":false}
+```
+
+`type`、`angles` 必填；`id` 可选（最多 128 字符的字符串，用于对应回包）；`smooth` 可选，默认为 `false`。
+字符串角度、布尔值、NaN、Infinity、越界角度或长度不为 6 的数组会整组拒绝，不会部分执行。
+
+正常回包示例：
+
+```json
+{"type":"ack","id":"pose-001","status":"applied","angles":[30,-20,40,-20,30,15],"smooth":false,"viewers":1}
+```
+
+| status | 含义 |
+| --- | --- |
+| `applied` | 至少一个浏览器确认已应用全部六个关节角度 |
+| `scheduled` | 至少一个浏览器确认已开始平滑运动，尚未保证到达终点 |
+| `queued` | 没有浏览器连接，仅在服务进程内保留最新一组角度，不能视为已经执行 |
+
+连接时会先收到 `hello` 通知。非法命令、浏览器拒绝执行、浏览器在确认前断开，或 5 秒内没有浏览器确认时返回
+`{"type":"error","id":"pose-001","message":"错误原因"}`；`ArmClient` 会将这些错误抛出为异常。
+浏览器连接断开后每 2 秒自动重试；刷新或稍后打开页面会恢复**服务端最后收到的合法目标角度**。
+多个浏览器会收到相同目标；回包代表至少一个浏览器确认，不保证所有页面都成功执行。
+多个 Python 控制端可以连接，目标按服务端收到的顺序覆盖；实际控制时建议只运行一个发送程序。
+服务重启会清空缓存，客户端需要重新建立连接并发送目标；示例不会自动重发失败命令。
+
+### 运行方式与常见问题
+
+- 本机运行：使用 `npm run dev`，网页与 Python 连到同一实际端口即可。
+- 局域网运行：使用 `npm run dev -- --host 0.0.0.0`，其他机器将 URL 的主机改为运行网页服务的电脑 IP。本地控制协议没有身份认证，仅用于可信网络。
+- 构建后本地运行：`npm run build`，再 `npm run preview`。WebSocket 同样可用，默认预览端口是 **4173**，Python URL 也要改成对应端口。
+- 单独把 `dist` 放到静态托管不会提供 WebSocket 服务；需要运行本项目的 Vite 服务或另行部署同协议后端。
+- `queued`：确认浏览器已打开仿真页面、模型已加载，面板显示“WebSocket 已连接”。
+- 连接失败：检查服务是否运行，使用面板显示的 WebSocket 地址；`localhost` 始终指运行当前程序的那台电脑。
+- 返回“真实机械臂已连接”：先断开硬件连接。Python WebSocket 只更新仿真，不会发送真实舵机指令。
+
+## 开发验证
+
+```bash
+npm test
+npm run build
+python3 -m py_compile python/arm_client.py
+```
+
+测试覆盖协议校验、多浏览器转发、执行确认、缓存最新姿态、非法输入、浏览器拒绝、超时及断开。
 
 A browser-based application for running simulations and controlling Bambot and SO100 arm. This interactive platform allows users to visualize and manipulate robotic models in real-time.
 

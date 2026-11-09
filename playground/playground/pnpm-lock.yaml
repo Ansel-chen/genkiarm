@@ -14,6 +14,9 @@ importers:
       urdf-loader:
         specifier: ^0.12.4
         version: 0.12.4(three@0.174.0)
+      ws:
+        specifier: ^8.22.2
+        version: 8.22.2
     devDependencies:
       vite:
         specifier: ^6.2.2
@@ -353,6 +356,18 @@ packages:
       yaml:
         optional: true
 
+  ws@8.22.2:
+    resolution: {integrity: sha512-/rEZ2ejown2N5gxVTHUu9bVVC7ttu0/Tgzf5hbTOixR3Fs7mbbXgn2DbdbcKgJOmpQMtrIUWivtYuVMnp/W/yA==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
 snapshots:
 
   '@esbuild/aix-ppc64@0.25.1':
@@ -574,3 +589,5 @@ snapshots:
       rollup: 4.37.0
     optionalDependencies:
       fsevents: 2.3.3
+
+  ws@8.22.2: {}

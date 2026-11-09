@@ -18,7 +18,7 @@ export function setupServoAngleControls(robot, canControl = () => true) {
   const joints = SERVO_JOINTS.map(({ name }) => robot.joints[name]);
   if (joints.some(joint => !joint || joint.jointType !== 'revolute')) {
     status.textContent = '模型缺少所需的六个旋转关节，无法控制。';
-    return { update() {}, cancel() {} };
+    return { update() {}, cancel() {}, applyAngles() { throw new Error('模型关节未就绪。'); } };
   }
 
   let targets = null;
@@ -42,6 +42,12 @@ export function setupServoAngleControls(robot, canControl = () => true) {
   const sliders = joints.map((_, index) => document.getElementById(`servo-slider-${index + 1}`));
   const currentOutputs = joints.map((_, index) => document.getElementById(`servo-current-${index + 1}`));
   const setStatus = message => { status.textContent = message; };
+  function updateReadouts() {
+    joints.forEach((joint, index) => {
+      const degrees = MathUtils.radToDeg(joint.angle);
+      currentOutputs[index].value = (Math.abs(degrees) < 0.05 ? 0 : degrees).toFixed(1);
+    });
+  }
 
   numbers.forEach((input, index) => {
     input.value = sliders[index].value = MathUtils.radToDeg(joints[index].angle).toFixed(1);
@@ -82,6 +88,22 @@ export function setupServoAngleControls(robot, canControl = () => true) {
   setStatus('设置六个目标角度后点击“执行角度”，范围 -90°～90°。');
 
   return {
+    applyAngles(values, { smooth = false } = {}) {
+      if (!canControl()) throw new Error('已连接真实机械臂，仿真角度控制已暂停。');
+      if (!Array.isArray(values) || values.length !== 6 || values.some(value => !Number.isFinite(value) || value < -90 || value > 90)) {
+        throw new Error('需要六个 -90°～90° 之间的有效角度。');
+      }
+      values.forEach((value, index) => { numbers[index].value = sliders[index].value = value.toFixed(1); });
+      if (smooth) {
+        moveTo(values);
+      } else {
+        targets = null;
+        joints.forEach((joint, index) => joint.setJointValue(MathUtils.degToRad(values[index])));
+        robot.updateMatrixWorld(true);
+        updateReadouts();
+        setStatus('已应用 Python 发送的目标角度。');
+      }
+    },
     cancel() {
       if (targets) {
         targets = null;
@@ -116,10 +138,7 @@ export function setupServoAngleControls(robot, canControl = () => true) {
           setStatus('已到达全部目标角度。');
         }
       }
-      joints.forEach((joint, index) => {
-        const degrees = MathUtils.radToDeg(joint.angle);
-        currentOutputs[index].value = (Math.abs(degrees) < 0.05 ? 0 : degrees).toFixed(1);
-      });
+      updateReadouts();
     },
   };
 }
