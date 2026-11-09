@@ -39,6 +39,27 @@ python python/arm_client.py --demo --duration 10 --hz 20
 python python/arm_client.py --url ws://127.0.0.1:5174/servo-ws 30 -20 40 -20 30 15
 ```
 
+## 动作库：点头和循环播放
+
+动作统一存放在 `actions/` 文件夹，目前包含 `nod.json`（点头）。
+打开仿真网页后，在本目录运行：
+
+```bash
+python3 actions/run_action.py --list                       # 列出动作
+python3 actions/run_action.py nod --cycles 3               # 点头三次
+python3 actions/run_action.py nod --cycles 0               # 无限循环，Ctrl+C 停止
+python3 actions/run_action.py nod --cycles 3 --speed 0.5   # 半速点头三次
+python3 actions/run_action.py nod --dry-run                # 只验证，不移动
+```
+
+默认连接 `ws://127.0.0.1:5173/servo-ws`。**务必与正在看的网页端口一致**，
+其他端口通过 `--url ws://127.0.0.1:实际端口/servo-ws` 指定。
+`--cycles` 默认 1、0 为无限循环；`--speed` 是速度倍率，默认 1；`--hz` 默认 20。
+点头由 4 号腕部俯仰完成，一次包含低头、抬头和回正，默认约 2.6 秒。
+开始时会直接切换到动作定义的预备姿态，后续动作按关键帧插值运动。
+动作播放速度由 `--speed` 控制，不受网页速度滑块影响。
+完整格式与新增动作方法见 [actions/README.md](actions/README.md)。
+
 ## 接入自己的 Python 程序
 
 可将 `python/arm_client.py` 复制到你自己的程序目录，或将本项目的 `python` 目录加入模块搜索路径：
@@ -110,6 +131,7 @@ Python 示例使用 [websocket-client](https://websocket-client.readthedocs.io/e
 npm test
 npm run build
 python3 -m py_compile python/arm_client.py
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
 测试覆盖协议校验、多浏览器转发、执行确认、缓存最新姿态、非法输入、浏览器拒绝、超时及断开。

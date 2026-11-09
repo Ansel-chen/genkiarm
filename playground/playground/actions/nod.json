@@ -1,0 +1,10 @@
+{
+  "name": "点头",
+  "description": "固定底座和手臂姿态，用 4 号腕部俯仰关节做低头、抬头、回正。",
+  "start_pose": [0, -20, 40, -20, 0, 0],
+  "keyframes": [
+    { "label": "低头", "angles": [0, -20, 40, -40, 0, 0], "duration": 0.6, "hold": 0.15 },
+    { "label": "抬头", "angles": [0, -20, 40, 0, 0, 0], "duration": 0.8, "hold": 0.15 },
+    { "label": "回正", "angles": [0, -20, 40, -20, 0, 0], "duration": 0.6, "hold": 0.3 }
+  ]
+}
