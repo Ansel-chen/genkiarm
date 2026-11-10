@@ -4,6 +4,8 @@ import json
 import sys
 
 from kinematics import fingertip_offset, forward_kinematics
+from inverse_kinematics import inverse_kinematics
+from fixed_tip_motion import plan_fixed_tip_motion
 
 
 def main():
@@ -11,9 +13,22 @@ def main():
         message = None
         try:
             message = json.loads(line)
-            xyz = forward_kinematics(message["angles"], unit="mm")
-            result = {"id": message["id"], "ok": True, "xyz_mm": xyz,
-                      "tip_offset_m": fingertip_offset()}
+            method = message.get("method", "position")
+            if method == "inverse":
+                angles = message["angles"]
+                data = inverse_kinematics(
+                    message["target_xyz_mm"], unit="mm", initial_angles=angles,
+                    tolerance=0.1, max_iterations=250, restarts=3,
+                    fixed_angles={6: angles[5]} if message.get("keep_gripper", True) else None,
+                )
+            elif method == "fixed_tip":
+                data = plan_fixed_tip_motion(message["angles"])
+            elif method == "position":
+                data = {"xyz_mm": forward_kinematics(message["angles"], unit="mm"),
+                        "tip_offset_m": fingertip_offset()}
+            else:
+                raise ValueError("未知运动学计算类型。")
+            result = {"id": message["id"], "ok": True, "data": data}
         except (ValueError, TypeError, KeyError, OSError) as error:
             result = {"id": message.get("id") if isinstance(message, dict) else None,
                       "ok": False, "error": str(error)}

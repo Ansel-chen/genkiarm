@@ -30,3 +30,16 @@ test('Python 不可用时明确报错，关闭后不能再创建请求', async (
   }
   await assert.rejects(service.calculate([0, 0, 0, 0, 0, 0]), /关闭/);
 });
+
+test('Python 服务支持目标逆解和闭合的固定指尖路径', async t => {
+  const service = createKinematicsService();
+  t.after(() => service.close());
+  const result = await service.inverse([100, 50, 350], [0, 0, 0, 0, 0, 0], true);
+  assert.equal(result.success, true);
+  assert.ok(result.error < 0.1);
+  assert.equal(result.angles_deg[5], 0);
+  const path = await service.fixedTip(result.angles_deg);
+  assert.equal(path.available, true);
+  assert.deepEqual(path.frames[0], path.frames.at(-1));
+  assert.ok(path.max_sampled_error_mm <= 0.2);
+});

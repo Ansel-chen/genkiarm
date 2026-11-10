@@ -69,13 +69,14 @@ def _damped_step(jacobian, error, q, lower, upper, damping):
 def inverse_kinematics(target_xyz, *, initial_angles=None, unit="m", tolerance=None,
                        max_iterations=300, restarts=6, damping=0.01, max_step_deg=8.0,
                        tip_offset=None, urdf_path=DEFAULT_URDF, random_seed=0,
-                       record_history=False):
+                       record_history=False, fixed_angles=None):
     """返回结果字典，angles_deg 是六个角度；success 表示位置误差达到容差。
 
     target_xyz、actual_xyz、error、tolerance 使用 unit（m 或 mm）。
     tolerance=None 时默认 1 mm，与 unit 无关。initial_angles 始终使用度。
     restarts 是第一次尝试之外的额外起点次数，0 表示只从给定初值求解。
     tip_offset 与正解一致，始终使用米；失败时仍返回搜索到的最佳近似解。
+    fixed_angles 可按 1～6 号指定固定角度，例如 {6: 0} 保持夹爪开合。
     """
     if unit not in ("m", "mm"):
         raise ValueError("unit 只能是 'm' 或 'mm'。")
@@ -102,6 +103,17 @@ def inverse_kinematics(target_xyz, *, initial_angles=None, unit="m", tolerance=N
     if np.any(start < lower - 1e-12) or np.any(start > upper + 1e-12):
         raise ValueError("initial_angles 超出关节限位。")
     start = np.clip(start, lower, upper)
+    if fixed_angles is not None:
+        if not isinstance(fixed_angles, dict):
+            raise ValueError("fixed_angles 必须是 {关节编号: 角度} 字典。")
+        for number, value in fixed_angles.items():
+            if isinstance(number, bool) or not isinstance(number, Integral) or not 1 <= number <= 6:
+                raise ValueError("固定关节编号必须是 1～6 的整数。")
+            angle = math.radians(float(_numbers([value], 1, "固定角度")[0]))
+            index = int(number) - 1
+            if not lower[index] <= angle <= upper[index]:
+                raise ValueError("固定角度超出关节限位。")
+            lower[index] = upper[index] = start[index] = angle
     offset = _numbers(fingertip_offset(urdf_path) if tip_offset is None else tip_offset, 3, "tip_offset")
 
     def position(q):

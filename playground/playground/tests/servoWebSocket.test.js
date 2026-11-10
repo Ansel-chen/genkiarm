@@ -113,3 +113,19 @@ test('浏览器坐标查询调用 Python 正解，不量化角度，也不覆盖
   another.send({ type: 'get_position', id: 'second', angles: [0, 0, 0, 0, 0, 0] });
   assert.equal((await another.next()).type, 'position');
 });
+
+test('可视化逆解协议返回求解与锁定规划，非法目标不会执行', async t => {
+  const connect = await fixture(t);
+  const viewer = await connect('viewer');
+  viewer.send({ type: 'solve_ik', id: 'ik', angles: [0, 0, 0, 0, 0, 0], target_xyz_mm: [100, 50, 350], keep_gripper: true });
+  const result = await viewer.next();
+  assert.equal(result.type, 'ik_result');
+  assert.equal(result.success, true);
+  assert.equal(result.angles_deg[5], 0);
+  viewer.send({ type: 'plan_fixed_tip', id: 'hold', angles: result.angles_deg });
+  const path = await viewer.next();
+  assert.equal(path.type, 'fixed_tip_plan');
+  assert.equal(path.available, true);
+  viewer.send({ type: 'solve_ik', id: 'bad', angles: [0, 0, 0, 0, 0, 0], target_xyz_mm: ['100', 50, 350] });
+  assert.equal((await viewer.next()).type, 'error');
+});

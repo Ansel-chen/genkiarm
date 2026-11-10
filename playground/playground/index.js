@@ -28,6 +28,7 @@ import { setupKeyboardControls, setupControlPanel, isRealRobotConnected } from '
 import { SERVO_JOINTS, setupServoAngleControls } from './servoAngleControls.js';
 import { setupServoWebSocketClient } from './servoWebSocketClient.js';
 import { setupTipPositionDisplay } from './tipPositionDisplay.js';
+import { setupInverseControls } from './inverseControls.js';
 
 // 声明为全局变量
 let scene, camera, renderer, controls;
@@ -36,6 +37,7 @@ window.robot = null;
 let keyboardUpdate;
 let servoAngleControls;
 let servoWebSocketClient;
+let inverseControls;
 
 init();
 render();
@@ -167,11 +169,23 @@ function init() {
 
       // Initialize keyboard controls
       servoAngleControls = setupServoAngleControls(window.robot, () => !isRealRobotConnected());
-      keyboardUpdate = setupKeyboardControls(window.robot, () => servoAngleControls.cancel());
+      keyboardUpdate = setupKeyboardControls(window.robot, () => {
+        servoAngleControls.cancel();
+        inverseControls?.cancel('键盘控制已接管。');
+      });
       const positionDisplay = setupTipPositionDisplay(window.robot);
+      const readAngles = () => SERVO_JOINTS.map(({ name }) => MathUtils.radToDeg(window.robot.joints[name].angle));
       servoWebSocketClient = setupServoWebSocketClient(servoAngleControls, {
-        readAngles: () => SERVO_JOINTS.map(({ name }) => MathUtils.radToDeg(window.robot.joints[name].angle)),
+        readAngles,
         positionDisplay,
+        onPosition: result => inverseControls?.onPosition(result),
+        onExternalAngles: () => inverseControls?.cancel('外部角度指令已接管。'),
+        onDisconnect: () => inverseControls?.cancel('连接已断开，逆解控制已停止。', true),
+      });
+      inverseControls = setupInverseControls({
+        robot: window.robot, angleControls: servoAngleControls, readAngles,
+        request: (type, payload) => servoWebSocketClient.request(type, payload),
+        canControl: () => !isRealRobotConnected(),
       });
     };
   }
@@ -225,6 +239,7 @@ function render(time = 0) {
     keyboardUpdate();
   }
   servoAngleControls?.update(time);
+  inverseControls?.update(time);
   servoWebSocketClient?.update(time);
   
   renderer.render(scene, camera);

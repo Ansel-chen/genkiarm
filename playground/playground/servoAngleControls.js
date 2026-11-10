@@ -104,10 +104,10 @@ export function setupServoAngleControls(robot, canControl = () => true) {
         setStatus('已应用 Python 发送的目标角度。');
       }
     },
-    cancel() {
+    cancel(message = '角度运动已由键盘控制接管。') {
       if (targets) {
         targets = null;
-        setStatus('角度运动已由键盘控制接管。');
+        setStatus(message);
       }
     },
     update(time) {

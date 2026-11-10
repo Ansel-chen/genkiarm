@@ -42,29 +42,33 @@ export function createKinematicsService({ python = process.env.KINEMATICS_PYTHON
         if (!request) return;
         clearTimeout(request.timer);
         pending.delete(result.id);
-        if (result.ok) request.resolve({ xyz_mm: result.xyz_mm, tip_offset_m: result.tip_offset_m });
+        if (result.ok) request.resolve(result.data);
         else request.reject(new Error(result.error));
       } catch (error) {
-        fail(child, new Error(`Python 正解返回了无效结果：${error.message}`));
+        fail(child, new Error(`Python 运动学返回了无效结果：${error.message}`));
       }
     });
     return child;
   }
 
-  return {
-    calculate(angles) {
-      if (closed) return Promise.reject(new Error('正解服务已关闭。'));
-      if (pending.size >= 64) return Promise.reject(new Error('正解服务忙，请稍后重试。'));
-      return new Promise((resolve, reject) => {
-        const child = start();
-        const id = ++sequence;
-        const timer = setTimeout(() => fail(child, new Error('Python 正解计算超时，请检查 Python 环境。')), timeoutMs);
-        pending.set(id, { resolve, reject, timer });
-        child.stdin.write(`${JSON.stringify({ id, angles })}\n`, error => {
-          if (error) fail(child, error);
-        });
+  function request(method, payload) {
+    if (closed) return Promise.reject(new Error('运动学服务已关闭。'));
+    if (pending.size >= 64) return Promise.reject(new Error('运动学服务忙，请稍后重试。'));
+    return new Promise((resolve, reject) => {
+      const child = start();
+      const id = ++sequence;
+      const timer = setTimeout(() => fail(child, new Error('Python 运动学计算超时，请检查 Python 环境。')), timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      child.stdin.write(`${JSON.stringify({ ...payload, id, method })}\n`, error => {
+        if (error) fail(child, error);
       });
-    },
+    });
+  }
+
+  return {
+    calculate: angles => request('position', { angles }),
+    inverse: (target, angles, keepGripper) => request('inverse', { target_xyz_mm: target, angles, keep_gripper: keepGripper }),
+    fixedTip: angles => request('fixed_tip', { angles }),
     close() {
       closed = true;
       if (worker) fail(worker, new Error('正解服务已关闭。'));

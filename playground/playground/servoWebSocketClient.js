@@ -1,6 +1,6 @@
 import { SERVO_WS_PATH, validateAngleCommand } from './servoProtocol.js';
 
-export function setupServoWebSocketClient(angleControls, { readAngles, positionDisplay } = {}) {
+export function setupServoWebSocketClient(angleControls, { readAngles, positionDisplay, onPosition, onExternalAngles, onDisconnect } = {}) {
   const status = document.getElementById('servoWebSocketStatus');
   const url = new URL(SERVO_WS_PATH, window.location.href);
   url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -14,6 +14,21 @@ export function setupServoWebSocketClient(angleControls, { readAngles, positionD
   let lastSent = -Infinity;
   let positionSequence = 0;
   let positionTimeout;
+  const requests = new Map();
+  let requestSequence = 0;
+
+  function request(type, payload) {
+    if (socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('WebSocket 未连接，请稍后重试。'));
+    const id = `rpc-${++requestSequence}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        requests.delete(id);
+        reject(new Error('运动学请求超时，请稍后重试。'));
+      }, 12000);
+      requests.set(id, { resolve, reject, timer });
+      socket.send(JSON.stringify({ ...payload, type, id }));
+    });
+  }
 
   function updatePosition(time = performance.now()) {
     if (!readAngles || socket?.readyState !== WebSocket.OPEN || positionRequest || time - lastSent < 100) return;
@@ -44,12 +59,21 @@ export function setupServoWebSocketClient(angleControls, { readAngles, positionD
       let message;
       try {
         message = JSON.parse(event.data);
+        const pending = requests.get(message.id);
+        if (pending) {
+          clearTimeout(pending.timer);
+          requests.delete(message.id);
+          if (['error', 'position_error', 'kinematics_error'].includes(message.type)) pending.reject(new Error(message.message));
+          else pending.resolve(message);
+          return;
+        }
         if (message.type === 'position' || message.type === 'position_error') {
           if (message.id !== positionRequest?.id) return;
           clearTimeout(positionTimeout);
           if (message.type === 'position') {
             lastAngles = positionRequest.signature;
             positionDisplay?.apply(message);
+            onPosition?.(message);
           } else {
             lastSent = performance.now() + 1900;
             positionDisplay?.error(message.message);
@@ -60,6 +84,7 @@ export function setupServoWebSocketClient(angleControls, { readAngles, positionD
         }
         if (message.type !== 'set_angles') return;
         const command = validateAngleCommand(message);
+        onExternalAngles?.();
         angleControls.applyAngles(command.angles, { smooth: command.smooth });
         updatePosition();
         status.textContent = command.smooth ? '已接收 Python 角度（平滑运动模式）。' : '已应用 Python 发送的六个角度。';
@@ -76,6 +101,12 @@ export function setupServoWebSocketClient(angleControls, { readAngles, positionD
       clearTimeout(positionTimeout);
       positionRequest = undefined;
       positionDisplay?.error('坐标连接已断开，正在重连。');
+      for (const pending of requests.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error('WebSocket 已断开。'));
+      }
+      requests.clear();
+      onDisconnect?.();
       if (stopped) return;
       status.textContent = 'WebSocket 已断开，2 秒后自动重连。';
       retry = setTimeout(connect, 2000);
@@ -85,5 +116,5 @@ export function setupServoWebSocketClient(angleControls, { readAngles, positionD
   const stop = () => { stopped = true; clearTimeout(retry); clearTimeout(positionTimeout); socket?.close(); };
   window.addEventListener('pagehide', stop, { once: true });
   if (import.meta.hot) import.meta.hot.dispose(stop);
-  return { update: updatePosition };
+  return { update: updatePosition, request };
 }

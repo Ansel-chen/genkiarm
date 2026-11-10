@@ -52,7 +52,9 @@
                 top: 20px;
                 right: 20px;
                 z-index: 1000;
-                width: 260px;
+                width: 310px;
+                max-height: calc(100dvh - 40px);
+                overflow-y: auto;
                 box-sizing: border-box;
                 padding: 16px;
                 border: 1px solid rgba(80, 227, 240, 0.4);
@@ -68,6 +70,20 @@
             .tip-position-values small { color: #a5c0c7; }
             #tipPositionStatus { margin: 12px 0 0; font-size: 11px; line-height: 1.6; color: #91dce5; overflow-wrap: anywhere; }
             #tipPositionPanel[data-state="error"] #tipPositionStatus { color: #ffb4a9; }
+            .inverse-controls { border-top: 1px solid #35515a; margin-top: 14px; padding-top: 14px; }
+            .inverse-controls h4 { margin: 0 0 8px; font-size: 15px; }
+            .inverse-target-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+            .inverse-target-inputs label { font-size: 12px; color: #c3d8dd; }
+            .inverse-target-inputs input { box-sizing: border-box; width: 100%; margin-top: 4px; padding: 7px 3px; border: 1px solid #55717c; border-radius: 4px; background: #f5fafb; color: #142831; }
+            .inverse-buttons { display: flex; gap: 6px; margin-top: 8px; }
+            .inverse-controls button { flex: 1; padding: 8px 5px; border: 0; border-radius: 4px; background: #256b83; color: white; cursor: pointer; }
+            .inverse-controls button:disabled { opacity: 0.45; cursor: not-allowed; }
+            #holdTip { background: #8d6227; }
+            #stopInverse { background: #6c4850; }
+            .inverse-check, .inverse-hint, #inverseStatus { display: block; font-size: 11px; line-height: 1.6; margin: 8px 0 0; color: #b4cbd2; }
+            .inverse-error { margin: 10px 0 0; font-size: 12px; }
+            #targetError { font-family: ui-monospace, monospace; color: #ffcb7b; }
+            #inverseStatus[data-state="warning"] { color: #ffcb7b; }
             @media (max-width: 600px) {
                 .tip-position-panel { top: 10px; right: 10px; width: 180px; padding: 10px; }
                 .tip-position-values output { font-size: 17px; }
@@ -589,6 +605,28 @@
                 <span>Z</span><output id="tipPositionZ" aria-label="指尖 Z 坐标">—</output><small>mm</small>
             </div>
             <p id="tipPositionStatus" role="status">等待模型和 Python 正解就绪…</p>
+            <section class="inverse-controls" aria-label="可视化逆运动学">
+                <h4>目标位置 · 逆解控制</h4>
+                <form id="inverseTargetForm">
+                    <div class="inverse-target-inputs">
+                        <label>X / mm<input id="targetX" type="number" value="100" step="any" required aria-label="目标 X 坐标"></label>
+                        <label>Y / mm<input id="targetY" type="number" value="50" step="any" required aria-label="目标 Y 坐标"></label>
+                        <label>Z / mm<input id="targetZ" type="number" value="350" step="any" required aria-label="目标 Z 坐标"></label>
+                    </div>
+                    <label class="inverse-check"><input type="checkbox" id="keepGripper" checked> 前往时保持 6 号夹爪开合</label>
+                    <div class="inverse-buttons">
+                        <button id="useCurrentTarget" type="button">使用当前位置</button>
+                        <button id="moveToTarget" type="submit">逆解并前往</button>
+                    </div>
+                </form>
+                <div class="inverse-buttons">
+                    <button id="holdTip" type="button">锁定当前指尖并摆臂</button>
+                    <button id="stopInverse" type="button" disabled>停止</button>
+                </div>
+                <p class="inverse-error">指尖距目标：<output id="targetError">—</output> mm</p>
+                <p class="inverse-hint">橙色球为目标。锁定模式固定 XYZ 与夹爪开合，允许末端朝向变化。接近伸直或限位时活动空间可能不足。</p>
+                <p id="inverseStatus" role="status">输入目标后点击“逆解并前往”；到达后可锁定指尖，观察手臂换姿态。</p>
+            </section>
         </aside>
 
         <div class="control-panel" id="controlPanel">

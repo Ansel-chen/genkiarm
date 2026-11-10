@@ -42,6 +42,27 @@ export function attachServoWebSocketServer(httpServer, { acknowledgementTimeout 
       try {
         if (isBinary) throw new Error('请发送 JSON 文本消息。');
         message = JSON.parse(data.toString());
+        if (message?.type === 'solve_ik' || message?.type === 'plan_fixed_tip') {
+          validateAngleCommand({ type: 'set_angles', angles: message.angles, id: message.id });
+          const { id, angles } = message;
+          let calculation;
+          if (message.type === 'solve_ik') {
+            const target = message.target_xyz_mm;
+            if (!Array.isArray(target) || target.length !== 3 || target.some(v => typeof v !== 'number' || !Number.isFinite(v))) {
+              throw new Error('目标 XYZ 必须是三个有限数字，单位 mm。');
+            }
+            if (message.keep_gripper !== undefined && typeof message.keep_gripper !== 'boolean') {
+              throw new Error('keep_gripper 必须是布尔值。');
+            }
+            calculation = kinematics.inverse(target, angles, message.keep_gripper ?? true);
+          } else {
+            calculation = kinematics.fixedTip(angles);
+          }
+          const type = message.type === 'solve_ik' ? 'ik_result' : 'fixed_tip_plan';
+          calculation.then(result => send(socket, { ...result, type, id }))
+            .catch(error => send(socket, { type: 'kinematics_error', id, message: error.message }));
+          return;
+        }
         if (message?.type === 'get_position') {
           // 复用输入校验，但保留原始角度精度，不能把运动中的角度取整到 0.1°。
           validateAngleCommand({ type: 'set_angles', angles: message.angles, id: message.id });
