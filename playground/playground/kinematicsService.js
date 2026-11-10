@@ -68,7 +68,7 @@ export function createKinematicsService({ python = process.env.KINEMATICS_PYTHON
   return {
     calculate: angles => request('position', { angles }),
     inverse: (target, angles, keepGripper) => request('inverse', { target_xyz_mm: target, angles, keep_gripper: keepGripper }),
-    fixedTip: angles => request('fixed_tip', { angles }),
+    fixedTip: (angles, motion = 'arm') => request('fixed_tip', { angles, motion }),
     close() {
       closed = true;
       if (worker) fail(worker, new Error('正解服务已关闭。'));

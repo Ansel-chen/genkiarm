@@ -5,9 +5,9 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from fixed_tip_motion import plan_fixed_tip_motion
+from fixed_tip_motion import plan_fixed_tip_motion, plan_fixed_tip_orientation
 from inverse_kinematics import inverse_kinematics
-from kinematics import forward_kinematics
+from kinematics import forward_kinematics, forward_transform
 
 
 class FixedTipTests(unittest.TestCase):
@@ -50,6 +50,47 @@ class FixedTipTests(unittest.TestCase):
         for fixed in ([0] * 6, {0: 0}, {7: 0}, {True: 0}, {"6": 0}, {6: 91}, {6: float("nan")}):
             with self.subTest(fixed=fixed), self.assertRaises(ValueError):
                 inverse_kinematics([100, 50, 350], unit="mm", fixed_angles=fixed)
+
+    def test_orientation_loop_changes_real_pose_and_keeps_tip_anchored(self):
+        start = inverse_kinematics([100, 50, 350], unit="mm", fixed_angles={6: 0})["angles_deg"]
+        result = plan_fixed_tip_orientation(start)
+        self.assertTrue(result["available"])
+        self.assertEqual(result["motion"], "orientation")
+        frames = np.asarray(result["frames"])
+        target = np.asarray(result["target_xyz_mm"])
+        np.testing.assert_array_equal(frames[0], frames[-1])
+        self.assertTrue(np.all(np.abs(frames) <= 90))
+        np.testing.assert_allclose(frames[:, 5], start[5], atol=1e-12)
+        self.assertLessEqual(np.max(np.abs(np.diff(frames, axis=0))), 5)
+        # 俯仰/旋转角度围出有面积的闭合曲线，不能只是沿同一路线往返。
+        pitch, roll = frames[:, 3], frames[:, 4]
+        area = abs(np.sum(pitch[:-1] * roll[1:] - pitch[1:] * roll[:-1]) / 2)
+        self.assertGreater(area, 100)
+        base_rotation = forward_transform(start)[:3, :3]
+        rotations = []
+        directions = []
+        for a, b in zip(frames, frames[1:]):
+            for alpha in (0.0, 0.37, 0.83, 1.0):
+                q = a + alpha * (b - a)
+                transform = forward_transform(q)
+                self.assertLessEqual(np.linalg.norm(transform[:3, 3] * 1000 - target), 0.2)
+            rotation = forward_transform(b)[:3, :3]
+            rotations.append(np.rad2deg(np.arccos(np.clip((np.trace(base_rotation.T @ rotation) - 1) / 2, -1, 1))))
+            directions.append(np.rad2deg(np.arccos(np.clip(base_rotation[:, 2] @ rotation[:, 2], -1, 1))))
+        self.assertGreater(max(rotations), 30)
+        self.assertGreater(max(directions), 5)
+        self.assertAlmostEqual(max(rotations), result["max_orientation_change_deg"])
+        self.assertAlmostEqual(max(directions), result["max_direction_change_deg"])
+
+    def test_orientation_loop_refuses_straight_pose(self):
+        result = plan_fixed_tip_orientation([0] * 6)
+        self.assertFalse(result["available"])
+        self.assertEqual(result["frames"], [])
+
+    def test_orientation_loop_from_existing_nod_pose(self):
+        result = plan_fixed_tip_orientation([0, -1, 38, 24, 0, 0])
+        self.assertTrue(result["available"])
+        self.assertLessEqual(result["max_sampled_error_mm"], 0.2)
 
 
 if __name__ == "__main__":

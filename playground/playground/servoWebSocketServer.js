@@ -56,7 +56,9 @@ export function attachServoWebSocketServer(httpServer, { acknowledgementTimeout 
             }
             calculation = kinematics.inverse(target, angles, message.keep_gripper ?? true);
           } else {
-            calculation = kinematics.fixedTip(angles);
+            const motion = message.motion ?? 'arm';
+            if (!['arm', 'orientation'].includes(motion)) throw new Error('未知固定点动作模式。');
+            calculation = kinematics.fixedTip(angles, motion);
           }
           const type = message.type === 'solve_ik' ? 'ik_result' : 'fixed_tip_plan';
           calculation.then(result => send(socket, { ...result, type, id }))

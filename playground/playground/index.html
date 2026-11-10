@@ -84,6 +84,8 @@
             .inverse-error { margin: 10px 0 0; font-size: 12px; }
             #targetError { font-family: ui-monospace, monospace; color: #ffcb7b; }
             #inverseStatus[data-state="warning"] { color: #ffcb7b; }
+            .fixed-tip-mode { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 10px; }
+            .fixed-tip-mode select { flex: 1; min-width: 0; padding: 6px; border: 1px solid #55717c; border-radius: 4px; background: #f5fafb; color: #142831; }
             @media (max-width: 600px) {
                 .tip-position-panel { top: 10px; right: 10px; width: 180px; padding: 10px; }
                 .tip-position-values output { font-size: 17px; }
@@ -619,13 +621,19 @@
                         <button id="moveToTarget" type="submit">逆解并前往</button>
                     </div>
                 </form>
+                <label class="fixed-tip-mode">固定点动作
+                    <select id="fixedTipMode" aria-label="固定点动作模式">
+                        <option value="orientation" selected>夹爪朝向绕动</option>
+                        <option value="arm">小幅摆臂（原演示）</option>
+                    </select>
+                </label>
                 <div class="inverse-buttons">
-                    <button id="holdTip" type="button">锁定当前指尖并摆臂</button>
+                    <button id="holdTip" type="button">锁定指尖并运行</button>
                     <button id="stopInverse" type="button" disabled>停止</button>
                 </div>
                 <p class="inverse-error">指尖距目标：<output id="targetError">—</output> mm</p>
-                <p class="inverse-hint">橙色球为目标。锁定模式固定 XYZ 与夹爪开合，允许末端朝向变化。接近伸直或限位时活动空间可能不足。</p>
-                <p id="inverseStatus" role="status">输入目标后点击“逆解并前往”；到达后可锁定指尖，观察手臂换姿态。</p>
+                <p class="inverse-hint">橙色球为固定点；红 X、绿 Y、蓝 Z 坐标轴随夹爪转动。保持指尖 XYZ 与夹爪开合，朝向在限位内闭合绕动，非单关节连续自转。</p>
+                <p id="inverseStatus" role="status">先前往目标，再选“夹爪朝向绕动”并锁定指尖。接近伸直或限位时可能无法规划。</p>
             </section>
         </aside>
 

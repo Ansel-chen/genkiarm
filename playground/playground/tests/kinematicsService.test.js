@@ -42,4 +42,9 @@ test('Python 服务支持目标逆解和闭合的固定指尖路径', async t =>
   assert.equal(path.available, true);
   assert.deepEqual(path.frames[0], path.frames.at(-1));
   assert.ok(path.max_sampled_error_mm <= 0.2);
+  const orientation = await service.fixedTip(result.angles_deg, 'orientation');
+  assert.equal(orientation.motion, 'orientation');
+  assert.equal(orientation.available, true);
+  assert.deepEqual(orientation.frames[0], orientation.frames.at(-1));
+  assert.ok(orientation.max_orientation_change_deg > 30);
 });

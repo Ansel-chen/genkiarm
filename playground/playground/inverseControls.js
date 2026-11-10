@@ -1,4 +1,4 @@
-import { Mesh, MeshBasicMaterial, SphereGeometry } from 'three';
+import { AxesHelper, Mesh, MeshBasicMaterial, SphereGeometry } from 'three';
 
 export function setupInverseControls({ robot, angleControls, readAngles, request, canControl }) {
   const form = document.getElementById('inverseTargetForm');
@@ -9,6 +9,15 @@ export function setupInverseControls({ robot, angleControls, readAngles, request
   const hold = document.getElementById('holdTip');
   const stop = document.getElementById('stopInverse');
   const current = document.getElementById('useCurrentTarget');
+  const motionMode = document.getElementById('fixedTipMode');
+  const axes = new AxesHelper(0.055);
+  axes.setColors(0xff6b6b, 0x6bff9b, 0x71b7ff);
+  axes.name = 'finger-tip-orientation-axes';
+  axes.material.depthTest = false;
+  axes.material.toneMapped = false;
+  axes.renderOrder = 11;
+  axes.visible = false;
+  robot.links.zhua.add(axes);
   const marker = new Mesh(new SphereGeometry(0.006, 16, 12), new MeshBasicMaterial({
     color: 0xffbb55, wireframe: true, depthTest: false, transparent: true, opacity: 0.9,
   }));
@@ -35,6 +44,7 @@ export function setupInverseControls({ robot, angleControls, readAngles, request
     generation += 1;
     mode = 'idle';
     trajectory = undefined;
+    axes.visible = false;
     if (active && text) message(text);
   }
 
@@ -102,9 +112,10 @@ export function setupInverseControls({ robot, angleControls, readAngles, request
 
   hold.addEventListener('click', async () => {
     if (!canControl()) return;
-    const token = begin('正在检查当前位置的固定指尖活动空间…');
+    const motion = motionMode.value;
+    const token = begin(motion === 'orientation' ? '正在规划指尖固定、夹爪朝向绕动轨迹…' : '正在检查当前位置的固定指尖活动空间…');
     try {
-      const result = await request('plan_fixed_tip', { angles: readAngles() });
+      const result = await request('plan_fixed_tip', { angles: readAngles(), motion });
       if (token !== generation || !canControl()) return;
       if (!result.available) {
         mode = 'idle';
@@ -115,7 +126,13 @@ export function setupInverseControls({ robot, angleControls, readAngles, request
       trajectory = result;
       started = performance.now();
       mode = 'holding';
-      message(`已锁定指尖并循环摆臂：大臂活动 ${result.amplitude_deg}°，规划取样最大误差 ${result.max_sampled_error_mm.toFixed(3)} mm。`);
+      if (motion === 'orientation') {
+        axes.position.set(...result.tip_offset_m);
+        axes.visible = true;
+        message(`指尖固定，夹爪朝向闭合绕动：朝向变化可达 ${result.max_orientation_change_deg.toFixed(1)}°，指向变化 ${result.max_direction_change_deg.toFixed(1)}°，规划取样最大误差约 ${result.max_sampled_error_mm.toFixed(3)} mm。`);
+      } else {
+        message(`已锁定指尖并循环摆臂：大臂活动 ${result.amplitude_deg}°，规划取样最大误差 ${result.max_sampled_error_mm.toFixed(3)} mm。`);
+      }
     } catch (error) {
       if (token !== generation) return;
       mode = 'idle';
@@ -124,6 +141,7 @@ export function setupInverseControls({ robot, angleControls, readAngles, request
   });
 
   stop.addEventListener('click', () => cancel('已停止，保持当前姿态。', true));
+  motionMode.addEventListener('change', () => cancel('已切换动作模式，请重新锁定指尖。', true));
   document.getElementById('servoAngleForm').addEventListener('submit', () => cancel('手动角度已接管。'));
   document.getElementById('resetServoAngles').addEventListener('click', () => cancel('归零操作已接管。'));
 
@@ -136,7 +154,7 @@ export function setupInverseControls({ robot, angleControls, readAngles, request
       errorOutput.value = error.toFixed(3);
       if (mode === 'holding' && error > 0.5) {
         cancel(undefined, true);
-        message(`指尖误差 ${error.toFixed(3)} mm 超过 0.5 mm，已停止摆臂。`, 'warning');
+        message(`指尖误差 ${error.toFixed(3)} mm 超过 0.5 mm，已停止固定点动作。`, 'warning');
       } else if (mode === 'reaching'
         && result.angles.every((value, index) => Math.abs(value - solution[index]) < 0.001)
         && readAngles().every((value, index) => Math.abs(value - solution[index]) < 0.001)) {

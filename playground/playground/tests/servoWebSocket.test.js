@@ -126,6 +126,12 @@ test('可视化逆解协议返回求解与锁定规划，非法目标不会执�
   const path = await viewer.next();
   assert.equal(path.type, 'fixed_tip_plan');
   assert.equal(path.available, true);
+  viewer.send({ type: 'plan_fixed_tip', id: 'orientation', angles: result.angles_deg, motion: 'orientation' });
+  const orientation = await viewer.next();
+  assert.equal(orientation.motion, 'orientation');
+  assert.equal(orientation.available, true);
+  viewer.send({ type: 'plan_fixed_tip', id: 'bad-mode', angles: result.angles_deg, motion: 'unknown' });
+  assert.equal((await viewer.next()).type, 'error');
   viewer.send({ type: 'solve_ik', id: 'bad', angles: [0, 0, 0, 0, 0, 0], target_xyz_mm: ['100', 50, 350] });
   assert.equal((await viewer.next()).type, 'error');
 });

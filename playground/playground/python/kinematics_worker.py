@@ -5,7 +5,7 @@ import sys
 
 from kinematics import fingertip_offset, forward_kinematics
 from inverse_kinematics import inverse_kinematics
-from fixed_tip_motion import plan_fixed_tip_motion
+from fixed_tip_motion import plan_fixed_tip_motion, plan_fixed_tip_orientation
 
 
 def main():
@@ -22,7 +22,11 @@ def main():
                     fixed_angles={6: angles[5]} if message.get("keep_gripper", True) else None,
                 )
             elif method == "fixed_tip":
-                data = plan_fixed_tip_motion(message["angles"])
+                motion = message.get("motion", "arm")
+                if motion not in ("arm", "orientation"):
+                    raise ValueError("固定指尖动作只能是 arm 或 orientation。")
+                planner = plan_fixed_tip_orientation if motion == "orientation" else plan_fixed_tip_motion
+                data = planner(message["angles"])
             elif method == "position":
                 data = {"xyz_mm": forward_kinematics(message["angles"], unit="mm"),
                         "tip_offset_m": fingertip_offset()}
