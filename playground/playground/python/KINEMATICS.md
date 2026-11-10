@@ -3,6 +3,10 @@
 `kinematics.py` 输入按 1～6 号排列的六个关节角度，输出活动手指指尖在 **URDF 底座 `Base` 坐标系**中的 `(x, y, z)`。
 这是纯离线几何计算，无需启动网页、WebSocket 或连接真实机械臂。
 
+浏览器现在也直接复用此代码：Vite 通过常驻的 `kinematics_worker.py` 调用 `forward_kinematics`，
+在右上角显示当前指尖 XYZ（mm）。青色圆点取自同一个 `fingertip_offset`，附着在活动手指上跟随运动。
+显示使用 Base 坐标系，不把前端显示变换混入 Python 正解；数值在运动时约 10 Hz 更新。
+
 ## 直接运行
 
 在项目目录 `playground/playground` 中运行，Python 环境需要 NumPy：

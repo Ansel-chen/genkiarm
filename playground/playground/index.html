@@ -47,6 +47,32 @@
                 background: #444;
             }
 
+            .tip-position-panel {
+                position: fixed;
+                top: 20px;
+                right: 20px;
+                z-index: 1000;
+                width: 260px;
+                box-sizing: border-box;
+                padding: 16px;
+                border: 1px solid rgba(80, 227, 240, 0.4);
+                border-radius: 10px;
+                background: rgba(13, 27, 33, 0.94);
+                color: #eef8fa;
+                box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
+            }
+            .tip-position-panel h3 { font-size: 16px; margin: 0 0 6px; }
+            .tip-position-frame { margin: 0 0 12px; font-size: 12px; color: #a5c0c7; }
+            .tip-position-values { display: grid; grid-template-columns: 18px 1fr 22px; gap: 8px; align-items: baseline; }
+            .tip-position-values output { font: 600 22px ui-monospace, monospace; text-align: right; font-variant-numeric: tabular-nums; }
+            .tip-position-values small { color: #a5c0c7; }
+            #tipPositionStatus { margin: 12px 0 0; font-size: 11px; line-height: 1.6; color: #91dce5; overflow-wrap: anywhere; }
+            #tipPositionPanel[data-state="error"] #tipPositionStatus { color: #ffb4a9; }
+            @media (max-width: 600px) {
+                .tip-position-panel { top: 10px; right: 10px; width: 180px; padding: 10px; }
+                .tip-position-values output { font-size: 17px; }
+            }
+
             .control-panel {
                 position: fixed;
                 bottom: 20px;
@@ -553,6 +579,17 @@
         <!-- 添加舵机限位和错误提醒框 -->
         <div id="servoLimitAlert"></div>
         <div id="jointLimitAlert"></div>
+
+        <aside class="tip-position-panel" id="tipPositionPanel" aria-label="夹爪指尖三维坐标">
+            <h3>夹爪指尖坐标</h3>
+            <p class="tip-position-frame">URDF Base 坐标系 · 单位 mm</p>
+            <div class="tip-position-values">
+                <span>X</span><output id="tipPositionX" aria-label="指尖 X 坐标">—</output><small>mm</small>
+                <span>Y</span><output id="tipPositionY" aria-label="指尖 Y 坐标">—</output><small>mm</small>
+                <span>Z</span><output id="tipPositionZ" aria-label="指尖 Z 坐标">—</output><small>mm</small>
+            </div>
+            <p id="tipPositionStatus" role="status">等待模型和 Python 正解就绪…</p>
+        </aside>
 
         <div class="control-panel" id="controlPanel">
             <div class="panel-header">

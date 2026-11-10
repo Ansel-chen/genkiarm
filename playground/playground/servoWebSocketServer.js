@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { SERVO_WS_PATH, validateAngleCommand } from './servoProtocol.js';
+import { createKinematicsService } from './kinematicsService.js';
 
 // 与 Vite 共用 HTTP 端口，保留 Vite 自己的热更新 WebSocket。
 export function attachServoWebSocketServer(httpServer, { acknowledgementTimeout = 5000 } = {}) {
   const server = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   const viewers = new Set();
   const pending = new Map();
+  const kinematics = createKinematicsService();
   let latestCommand;
   const send = (socket, message) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -40,6 +42,15 @@ export function attachServoWebSocketServer(httpServer, { acknowledgementTimeout 
       try {
         if (isBinary) throw new Error('请发送 JSON 文本消息。');
         message = JSON.parse(data.toString());
+        if (message?.type === 'get_position') {
+          // 复用输入校验，但保留原始角度精度，不能把运动中的角度取整到 0.1°。
+          validateAngleCommand({ type: 'set_angles', angles: message.angles, id: message.id });
+          const { id, angles } = message;
+          kinematics.calculate(angles).then(result => send(socket, {
+            type: 'position', id, angles, ...result, reference_frame: 'Base', unit: 'mm',
+          })).catch(error => send(socket, { type: 'position_error', id, message: error.message }));
+          return;
+        }
         if (isViewer) {
           if (message?.type !== 'apply_result') throw new Error('浏览器连接仅接收角度并返回执行结果。');
           const request = pending.get(message.request_id);
@@ -96,6 +107,7 @@ export function attachServoWebSocketServer(httpServer, { acknowledgementTimeout 
     httpServer.off('upgrade', upgrade);
     for (const request of pending.values()) clearTimeout(request.timer);
     pending.clear();
+    kinematics.close();
     for (const socket of server.clients) socket.terminate();
     server.close();
   };

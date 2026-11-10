@@ -63,6 +63,32 @@ python3 actions/run_action.py nod --dry-run                # 只验证，不移�
 动作播放速度由 `--speed` 控制，不受网页速度滑块影响。
 完整格式与新增动作方法见 [actions/README.md](actions/README.md)。
 
+## 浏览器实时显示夹爪指尖坐标
+
+打开仿真后，右上角“夹爪指尖坐标”面板显示当前 **X / Y / Z，单位 mm**，青色圆点标出计算取点。
+初始视角会自动容纳整条机械臂，便于看到末端标记。
+
+- 直接调用现有 `python/kinematics.py` 的 `forward_kinematics`，由服务端常驻 Python 进程计算，没有另写一套前端公式。
+- 手动角度控制、键盘、外部 Python 命令和动作库播放都会更新坐标，计算使用实际当前角度，而不是尚未到达的目标。
+- 坐标面板在运动时约每秒更新 10 次，静止时不重复计算；指尖标记随模型逐帧运动。
+- 坐标属于 **URDF Base 坐标系**，不包含前端整体旋转、15 倍放大和摆放高度；指尖沿用 Python 正解的活动手指几何取点，不是两指夹持中心。
+- 为保持平滑运动的精度，正解查询不会将当前角度取整到 0.1°。
+
+仍然只需要 `npm run dev` 启动，但坐标计算要求服务端的 `python3` 已安装 NumPy。
+请在启动服务的 Python 环境里安装 `python/requirements.txt`。如果使用虚拟环境，可先激活再启动，或明确指定解释器：
+
+```bash
+# 在项目目录，使用已经安装依赖的 .venv
+KINEMATICS_PYTHON=.venv/bin/python npm run dev
+```
+
+服务端默认使用 PATH 中的 `python3`；修改 `KINEMATICS_PYTHON` 后需重启 Vite 服务。
+修改 URDF 或手指 STL 后也应重启服务，以刷新常驻 Python 进程中的模型缓存。
+`npm run preview` 同样支持实时坐标；仅静态托管 dist 不提供 Python 正解服务。
+Python 缺失、缺少 NumPy 或 WebSocket 断开时，面板会显示原因并将数值置为“—”，恢复后自动重新计算。
+
+对照检查：全部关节归零时，面板应约为 `X=-12.770, Y=2.288, Z=515.005 mm`。
+
 ## Python 正运动学：六个角度 → 指尖 XYZ
 
 新增 `python/kinematics.py`，使用 NumPy 的 **4×4 齐次平移/旋转矩阵连乘**，从当前 URDF 读取关节安装位置和转轴。

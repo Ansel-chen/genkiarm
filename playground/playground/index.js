@@ -19,13 +19,15 @@ import {
   CanvasTexture,
   Float32BufferAttribute,
   RepeatWrapping,
+  Vector3,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import URDFLoader from 'urdf-loader';
 // 导入控制工具函数
 import { setupKeyboardControls, setupControlPanel, isRealRobotConnected } from './robotControls.js';
-import { setupServoAngleControls } from './servoAngleControls.js';
+import { SERVO_JOINTS, setupServoAngleControls } from './servoAngleControls.js';
 import { setupServoWebSocketClient } from './servoWebSocketClient.js';
+import { setupTipPositionDisplay } from './tipPositionDisplay.js';
 
 // 声明为全局变量
 let scene, camera, renderer, controls;
@@ -33,6 +35,7 @@ let scene, camera, renderer, controls;
 window.robot = null;
 let keyboardUpdate;
 let servoAngleControls;
+let servoWebSocketClient;
 
 init();
 render();
@@ -151,10 +154,25 @@ function init() {
       window.robot.position.y -= bb.min.y;
       scene.add(window.robot);
 
+      // 将初始视角对准整条机械臂，让顶部的指尖标记也能直接看到。
+      const viewBounds = new Box3().setFromObject(window.robot);
+      const center = viewBounds.getCenter(new Vector3());
+      const radius = viewBounds.getSize(new Vector3()).length() / 2;
+      const verticalFov = MathUtils.degToRad(camera.fov);
+      const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * camera.aspect);
+      const distance = radius / Math.sin(Math.min(verticalFov, horizontalFov) / 2) * 1.15;
+      controls.target.copy(center);
+      camera.position.copy(center).add(new Vector3(1, 0.65, 1).normalize().multiplyScalar(distance));
+      controls.update();
+
       // Initialize keyboard controls
       servoAngleControls = setupServoAngleControls(window.robot, () => !isRealRobotConnected());
       keyboardUpdate = setupKeyboardControls(window.robot, () => servoAngleControls.cancel());
-      setupServoWebSocketClient(servoAngleControls);
+      const positionDisplay = setupTipPositionDisplay(window.robot);
+      servoWebSocketClient = setupServoWebSocketClient(servoAngleControls, {
+        readAngles: () => SERVO_JOINTS.map(({ name }) => MathUtils.radToDeg(window.robot.joints[name].angle)),
+        positionDisplay,
+      });
     };
   }
 
@@ -207,6 +225,7 @@ function render(time = 0) {
     keyboardUpdate();
   }
   servoAngleControls?.update(time);
+  servoWebSocketClient?.update(time);
   
   renderer.render(scene, camera);
 }

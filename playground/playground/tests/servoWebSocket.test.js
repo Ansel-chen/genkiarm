@@ -94,3 +94,22 @@ test('浏览器拒绝执行、断线与不回包均返回错误，不伪报执�
   viewer.socket.close();
   assert.match((await controller.next()).message, /断开/);
 });
+
+test('浏览器坐标查询调用 Python 正解，不量化角度，也不覆盖运动命令缓存', async t => {
+  const connect = await fixture(t);
+  const viewer = await connect('viewer');
+  viewer.send({ type: 'get_position', id: 'tip', angles: [0, 0, 0, 0, 0, 0.04] });
+  const result = await viewer.next();
+  assert.equal(result.type, 'position');
+  assert.equal(result.id, 'tip');
+  assert.equal(result.reference_frame, 'Base');
+  assert.equal(result.unit, 'mm');
+  assert.equal(result.angles[5], 0.04);
+  const [, y, z] = result.tip_offset_m;
+  const radians = 0.04 * Math.PI / 180;
+  assert.ok(Math.abs(result.xyz_mm[1] - (-0.0132 + y * Math.cos(radians) - z * Math.sin(radians)) * 1000) < 1e-9);
+  // 如果查询被当成运动命令缓存，新接入浏览器会先收到这个错误的 set_angles。
+  const another = await connect('viewer');
+  another.send({ type: 'get_position', id: 'second', angles: [0, 0, 0, 0, 0, 0] });
+  assert.equal((await another.next()).type, 'position');
+});
