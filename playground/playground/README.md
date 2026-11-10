@@ -82,6 +82,23 @@ URDF 没有指尖标记，默认采用活动手指 STL 局部 Z 最前端顶点�
 该点与 6 号关节原点、两指夹持中心不同，属于模型几何定义，未经实物标定。
 完整矩阵推导、六个关节的具体变换、坐标定义和示例见 [python/KINEMATICS.md](python/KINEMATICS.md)。
 
+## Python 迭代逆运动学：目标 XYZ → 六个角度
+
+新增 `python/inverse_kinematics.py`，复用矩阵正解，用**数值雅可比 + 阻尼最小二乘**迭代逼近目标。
+默认允许 1 mm 的位置误差，六个关节始终限制在 ±90° 及 URDF 限位内，无需增加 Python 依赖。
+
+```bash
+python3 python/inverse_kinematics.py 100 50 350 --unit mm
+python3 python/inverse_kinematics.py 100 50 350 --unit mm --tolerance 2 --initial 0 -20 40 20 0 0
+python3 python/inverse_kinematics.py 100 50 350 --unit mm --explain
+```
+
+Python 调用：`result = inverse_kinematics([100, 50, 350], unit="mm")`，先从模块 `inverse_kinematics` 导入同名函数。
+`result["angles_deg"]` 是六关节近似角度，`success` 表示是否达到容差，`actual_xyz` 和 `error` 可用于检查到达效果。
+未收敛时也返回搜索到的最好结果，不能当成目标已到达或全局不可达的证明。
+输入坐标系和指尖定义与正解一致；只约束位置，不约束末端朝向，六个关节（包括活动手指）都可能改变。
+完整原理、参数和使用限制见 [python/INVERSE_KINEMATICS.md](python/INVERSE_KINEMATICS.md)。
+
 ## 接入自己的 Python 程序
 
 可将 `python/arm_client.py` 复制到你自己的程序目录，或将本项目的 `python` 目录加入模块搜索路径：
