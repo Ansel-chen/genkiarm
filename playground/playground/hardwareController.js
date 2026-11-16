@@ -93,7 +93,7 @@ export class HardwareController {
     if (delta !== undefined) {
       if (delta !== -.5 && delta !== .5) throw new Error('点动仅允许±0.5°');
       angle = current + delta;
-    } else if (!map.verified) throw new Error('执行目标角度前必须确认方向和行程');
+    }
     if (typeof angle !== 'number' || !Number.isFinite(angle) || Math.abs(angle - current) > 1.001) throw new Error('每次目标变化最多1°');
     if (id === 6 && angle < 0) throw new Error('夹爪禁止负角度');
     if (map.verified && (angle < map.min || angle > map.max)) throw new Error('目标超出已确认行程');
@@ -101,6 +101,7 @@ export class HardwareController {
     // Bound the quantized command too, not just the floating-point UI request.
     const position = angleRaw(angle, map.direction); const actual = rawAngle(position, map.direction);
     if (map.verified && (actual < map.min || actual > map.max)) throw new Error('量化后目标超出行程');
+    if (!map.verified && Math.abs(actual - this.armed.anchor) > 2) throw new Error('量化后目标超出调试范围±2°');
     if (id === 6 && actual < 0) throw new Error('夹爪禁止负角度');
     try { await this.io.call('move', { id, position }); await this.poll(); }
     catch (error) { this.needsStop = true; this.armed = null; throw error; }

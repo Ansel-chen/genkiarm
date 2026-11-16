@@ -36,11 +36,11 @@ test('arming requires support/direction and preloads ONLY the selected joint at 
   assert.deepEqual(calls.filter(x => x.op === 'arm'), [{ op: 'arm', args: { id: 2, position: 2048 } }]);
   await assert.rejects(c.arm({ id: 3, supported: true }));
 });
-test('read-only, unverified full targets, oversized steps and accumulated commissioning movement are blocked', async () => {
+test('read-only, oversized steps and accumulated commissioning movement are blocked', async () => {
   const { c, calls } = fixture(); await c.connect();
   await assert.rejects(c.move({ id: 1, delta: .5 }));
   c.configure({ id: 1, direction: 1, verified: false }); await c.arm({ id: 1, supported: true });
-  await assert.rejects(c.move({ id: 1, angle: .5 }));
+  await assert.rejects(c.move({ id: 1, angle: 2 }));
   await assert.rejects(c.move({ id: 1, delta: 5 }));
   for (let i = 0; i < 3; i++) await c.move({ id: 1, delta: .5 });
   await assert.rejects(c.move({ id: 1, delta: .5 }));
@@ -101,4 +101,25 @@ test('telemetry reports actual sample cadence and resets it on disconnect', asyn
   assert.equal(c.snapshot().sampleHz, 40);
   assert.ok(c.snapshot().readDurationMs >= 0);
   await c.disconnect(); assert.equal(c.snapshot().sampleHz, null);
+});
+
+test('absolute input works during commissioning and keeps per-step/cumulative/quantized bounds', async () => {
+  const { c, samples, calls } = fixture(); samples[4].position = 2152; await c.connect();
+  c.configure({ id: 5, direction: -1, verified: false }); await c.arm({ id: 5, supported: true });
+  await c.move({ id: 5, angle: -8.6 });
+  assert.equal(calls.find(x => x.op === 'move').args.position, 2146);
+  assert.equal(c.snapshot().samples[4].position, 2146);
+  await c.move({ id: 5, angle: -8 });
+  await assert.rejects(c.move({ id: 5, angle: -7.1 }));
+  assert.equal(calls.filter(x => x.op === 'move').length, 2);
+  assert.ok(samples.filter(s => s.id !== 5).every(s => s.position === 2048 && s.torque === 0));
+});
+test('unverified absolute goals still reject gripper negatives and quantization beyond commissioning range', async () => {
+  const { c, calls } = fixture(); await c.connect();
+  c.configure({ id: 6, direction: 1, verified: false }); await c.arm({ id: 6, supported: true });
+  await assert.rejects(c.move({ id: 6, angle: -.5 }));
+  await c.move({ id: 6, angle: 1 });
+  await c.move({ id: 6, angle: 1.9 });
+  await assert.rejects(c.move({ id: 6, angle: 2 }), /量化后目标超出/);
+  assert.equal(calls.filter(x => x.op === 'move').length, 2);
 });

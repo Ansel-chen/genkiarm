@@ -50,7 +50,7 @@ export function setupHardwarePanel() {
     el('hardwareArm').disabled = !usable || state.armed !== null || map?.direction == null;
     const armed = usable && state.armed === selected();
     for (const id of ['hardwareJogMinus', 'hardwareJogPlus']) el(id).disabled = !armed;
-    el('hardwareMove').disabled = !armed || !map?.verified;
+    el('hardwareMove').disabled = !armed;
     el('hardwareStop').disabled = !state.connected || !state.owned || pending || state.armed === null;
     el('hardwareRelease').disabled = !state.connected || !state.owned || pending;
     const rate = Number.isFinite(state.sampleHz) ? `${state.sampleHz.toFixed(1)} Hz · ` : '';

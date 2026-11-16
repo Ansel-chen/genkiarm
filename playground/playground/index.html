@@ -738,12 +738,13 @@
                         <div class="hardware-inline"><label>最小角度 <input id="hardwareMin" type="number" step="0.1" placeholder="实测值"></label><label>最大角度 <input id="hardwareMax" type="number" step="0.1" placeholder="实测值"></label></div>
                         <label><input id="hardwareLimitsConfirmed" type="checkbox"> 已确认方向和以上可用行程（夹爪最小值为 0°）</label>
                         <button id="hardwareSaveMap" type="button">应用方向 / 行程（不运动）</button>
-                        <p class="hardware-note">方向和行程仅保存在本次串口会话。未确认行程时，只能小幅调试，累计偏离启用位置不超过 2°。</p>
+                        <p class="hardware-note">方向和行程仅保存在本次串口会话。未确认行程时，也可输入绝对目标角度，每次最多变化 1°，累计偏离启用位置不超过 2°。</p>
                         <label><input id="hardwareSupported" type="checkbox"> 已支撑机械臂，选中关节的小幅活动空间无障碍</label>
                         <button id="hardwareArm" type="button">启用选中关节 · 保持当前位置</button>
                         <div class="hardware-inline"><button id="hardwareJogMinus" type="button">−0.5°</button><button id="hardwareJogPlus" type="button">+0.5°</button></div>
-                        <label>目标角度 <input id="hardwareTarget" type="number" step="0.1" placeholder="需先确认方向和行程"></label>
-                        <button id="hardwareMove" type="button">执行单关节目标（每次最多 1°）</button>
+                        <label>目标角度 <input id="hardwareTarget" type="number" step="0.1" placeholder="绝对角度，例如 -8.6"></label>
+                        <button id="hardwareMove" type="button">执行输入角度（每次最多变化 1°）</button>
+                        <p class="hardware-note">输入的是相对标定零位的绝对角度。例如当前 −9.1°，输入 −8.6°，移动约 +0.5°。编辑数值不会运动，点击执行才发送目标。</p>
                         <button id="hardwareStop" type="button">停止目标 · 保持当前位置</button>
                         <button id="hardwareRelease" type="button">关闭扭矩（先支撑，会失去保持力）</button>
                     </details>
