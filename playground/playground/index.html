@@ -590,7 +590,16 @@
                 border-radius: 3px;
             }
         </style>
-    </head>
+    <style>
+.hardware-panel { margin-top:16px; padding:12px; background:#152a32; border:1px solid #38808b; border-radius:8px; color:#e3eff2; }
+.hardware-panel h3 { margin:0 0 8px; }.hardware-panel p { font-size:12px; line-height:1.55; }
+.hardware-panel label { display:block; margin:10px 0; font-size:13px; }.hardware-panel input[type=number],.hardware-panel select { box-sizing:border-box; width:100%; padding:7px; margin-top:4px; }
+.hardware-panel input[type=checkbox] { margin-right:5px; }.hardware-panel button { margin:5px 0; padding:9px; width:100%; border:0; border-radius:4px; background:#267e98; color:white; cursor:pointer; }
+.hardware-panel button:disabled { opacity:.4; cursor:default; }.hardware-inline { display:flex; gap:8px; }.hardware-inline>* { flex:1; min-width:0; }
+.hardware-scroll { overflow-x:auto; }.hardware-panel table { border-collapse:collapse; width:100%; font-size:11px; white-space:nowrap; }.hardware-panel td,.hardware-panel th { padding:7px 3px; border-bottom:1px solid #38505a; text-align:left; }.hardware-note { color:#acc6cc; }
+@media (max-width: 1000px) { body.hardware-live #tipPositionPanel { display:none; } body.hardware-live #controlPanel { width:300px; } }
+#hardwareStop { background:#ab7029; }#hardwareRelease { background:#9c4141; }
+</style></head>
     <body>
 
 
@@ -715,67 +724,31 @@
                 </div>
 
                 <br>
-                <!-- Servo Status Section (initially hidden) -->
-                <div class="collapsible" id="servoStatusContainer" style="display: none;">
-                    <div class="collapsible-header">
-                        <span>Servo Status</span>
-                        <span class="collapsible-icon">▼</span>
-                    </div>
-                    <div class="collapsible-content">
-                        <!-- Removed inline style, styles are now in <head> -->
-                        <div class="servo-status-grid">
-                            <div class="servo-status-row">
-                                <div class="servo-name">Rotation:</div>
-                                <div class="servo-status-spacer"></div>
-                                <div id="servo-1-status" class="servo-status">idle</div>
-                                <div id="servo-1-error" class="servo-error"></div>
-                            </div>
-                            <div class="servo-status-row">
-                                <div class="servo-name">Pitch:</div>
-                                <div class="servo-status-spacer"></div>
-                                <div id="servo-2-status" class="servo-status">idle</div>
-                                <div id="servo-2-error" class="servo-error"></div>
-                            </div>
-                            <div class="servo-status-row">
-                                <div class="servo-name">Elbow:</div>
-                                <div class="servo-status-spacer"></div>
-                                <div id="servo-3-status" class="servo-status">idle</div>
-                                <div id="servo-3-error" class="servo-error"></div>
-                            </div>
-                            <div class="servo-status-row">
-                                <div class="servo-name">Wrist Pitch:</div>
-                                <div class="servo-status-spacer"></div>
-                                <div id="servo-4-status" class="servo-status">idle</div>
-                                <div id="servo-4-error" class="servo-error"></div>
-                            </div>
-                            <div class="servo-status-row">
-                                <div class="servo-name">Wrist Roll:</div>
-                                <div class="servo-status-spacer"></div>
-                                <div id="servo-5-status" class="servo-status">idle</div>
-                                <div id="servo-5-error" class="servo-error"></div>
-                            </div>
-                            <div class="servo-status-row">
-                                <div class="servo-name">Jaw:</div>
-                                <div class="servo-status-spacer"></div>
-                                <div id="servo-6-status" class="servo-status">idle</div>
-                                <div id="servo-6-error" class="servo-error"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="help-wrapper">
-                    <button id="connectRealRobot" class="connect-button">连接真实机械臂</button>
-                    <div class="help-icon" id="connectHelpIcon">?
-                        <div class="tooltip">
-                            <strong>连接说明:</strong>
-                            <ul>
-                                <li>选择正确的端口</li>
-                                <li>确保真实机械臂和仿真保持一直，以防出现事故</li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
+                <section id="hardwarePanel" class="hardware-panel" aria-label="真实机械臂">
+                    <h3>真实机械臂 · USB</h3>
+                    <p id="hardwareStatus" role="status">未连接。连接只读取位置，不开启扭矩。</p>
+                    <button id="connectRealRobot" type="button" class="connect-button">连接并读取实物</button>
+                    <div class="hardware-scroll"><table><thead><tr><th>ID / 关节</th><th>实际角度</th><th>原始值</th><th>电压</th><th>扭矩</th></tr></thead><tbody id="hardwareReadings"></tbody></table></div>
+                    <p id="hardwareFreshness">尚无实物反馈</p>
+                    <p class="hardware-note">角度以已标定的 2048 为零位。本机方向：1～5号反向，6号正向。* 表示尚未应用本次会话的控制方向；模型位置由实物反馈更新。</p>
+                    <details><summary>单关节调试与控制</summary>
+                        <label>选择关节 <select id="hardwareJoint"></select></label>
+                        <label>角度正向 <select id="hardwareDirection"><option value="">待确认</option><option value="1">编码器增大</option><option value="-1">编码器减小</option></select></label>
+                        <p class="hardware-note">可在扭矩关闭、支撑机械臂时手动向关节正向移动，观察原始值确认方向；夹爪正向必须是张开。</p>
+                        <div class="hardware-inline"><label>最小角度 <input id="hardwareMin" type="number" step="0.1" placeholder="实测值"></label><label>最大角度 <input id="hardwareMax" type="number" step="0.1" placeholder="实测值"></label></div>
+                        <label><input id="hardwareLimitsConfirmed" type="checkbox"> 已确认方向和以上可用行程（夹爪最小值为 0°）</label>
+                        <button id="hardwareSaveMap" type="button">应用方向 / 行程（不运动）</button>
+                        <p class="hardware-note">方向和行程仅保存在本次串口会话。未确认行程时，只能小幅调试，累计偏离启用位置不超过 2°。</p>
+                        <label><input id="hardwareSupported" type="checkbox"> 已支撑机械臂，选中关节的小幅活动空间无障碍</label>
+                        <button id="hardwareArm" type="button">启用选中关节 · 保持当前位置</button>
+                        <div class="hardware-inline"><button id="hardwareJogMinus" type="button">−0.5°</button><button id="hardwareJogPlus" type="button">+0.5°</button></div>
+                        <label>目标角度 <input id="hardwareTarget" type="number" step="0.1" placeholder="需先确认方向和行程"></label>
+                        <button id="hardwareMove" type="button">执行单关节目标（每次最多 1°）</button>
+                        <button id="hardwareStop" type="button">停止目标 · 保持当前位置</button>
+                        <button id="hardwareRelease" type="button">关闭扭矩（先支撑，会失去保持力）</button>
+                    </details>
+                    <p class="hardware-note">真实连接期间，仿真角度、键盘和整臂动作不驱动实物。失去通信后软件无法保证停止，请准备断开外接电源。</p>
+                </section>
 
             </div>
         </div>

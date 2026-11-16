@@ -258,35 +258,56 @@ A browser-based application for running simulations and controlling Bambot and S
 | 6 | 夹爪 | Rotation6 |
 
 数字输入不会触发键盘关节控制。空值、超出范围或超过一位小数的输入会阻止整组执行。
-此面板仅控制仿真；连接真实机械臂时暂停此面板，以免影响原有基于相对位移的硬件控制。
+此面板仅控制仿真；连接真实机械臂时暂停，真实控制使用独立的单关节面板。
 运动按模型关节轴执行；当前是关节运动学展示，不包含碰撞检测、动力学或真实舵机标定。
 
-## Real Robot Control
+## 真实机械臂：位置反馈与单关节控制
 
-The application now supports controlling real robot arms with Feetech SCS servo motors (ID 1-6) using the Web Serial API. When connected to a real robot:
+本地网页通过 `/hardware-ws` → 本地 Python 进程 → 官方 `FTServo_Python.sms_sts` → URT-2 访问 STS3215。
+无需浏览器 Web Serial 权限；适用于当前 Ubuntu / Codex 内置浏览器。旧的 SCS 字节翻转、4字节位置写入、键盘直接控制和自动恢复到旧目标的路径已移除。
 
-1. Keyboard controls will simultaneously move both the virtual and real robot
-2. Robot movement speed can be adjusted using the speed slider
-3. The real robot connection can be toggled using the "Connect Real Robot" button in the control panel
+### 启动与连接
 
-### How it Works
+在当前目录运行 `npm run dev`，打开 `http://localhost:5173/`。`npm run preview` 也加载本地硬件服务；仅部署 `dist/` 静态文件不会连接串口。
 
-The system uses a relative movement approach:
-1. When connecting, it reads the current positions of all servos 
-2. Keyboard commands apply relative position changes rather than absolute positions
-3. This ensures the real robot responds properly regardless of its initial position
+- 默认使用 `~/anaconda3/envs/arm-servo/bin/python`，不存在时使用 `python3`；环境需要 `pyserial`。
+- 默认从本课程根目录 `SDK/ftservo-wiki/sdk/FTServo_Python` 导入官方 SDK。
+- 默认查找唯一的 `/dev/serial/by-id/*USB_Single_Serial*`，1 Mbps，使用 `sg dialout` 继承用户已有的串口权限。用户必须已经加入 dialout 组；程序不执行 sudo、不修改设备权限。
+- 可在启动 Vite 前设置 `GENKI_SERVO_PYTHON`、`GENKI_SERVO_SDK`、`GENKI_SERVO_PORT` 覆盖路径。
+- 必须已有课程根目录 `hardware_calibration/servo1_calibration_status.json` 至 `servo6_calibration_status.json`。连接时只读核对型号777、各ID、保存的零位偏移、断电验证记录。
+- 服务只接受 localhost / 127.0.0.1 的同源页面，每次只允许一个页面操作设备。
 
-### Connection Requirements
+接好7V外接电源、支撑机械臂后，点击“连接并读取实物”。此操作不写舵机寄存器、不启用扭矩；每50ms尝试发起一轮六舵机读取，目标20Hz；前一轮未结束时跳过，不并发访问串口。实际刷新率取决于串口响应，网页显示实测Hz、一轮读取耗时及累计读取异常次数（鼠标停留可看最近原因）。用户控制请求优先于下一轮采样，等待当前串口事务结束后执行，不与读取交错。表格显示实际角度、原始值、电压和扭矩，模型跟随实际反馈。用手移动前确认扭矩关闭，支撑大臂，避免跌落或强行推转。
 
-- Chrome or Edge browser that supports Web Serial API
-- USB-to-Serial adapter connected to the robot's servo bus
-- Servo IDs configured from 1 to 6 (matching the joint numbers)
-- Fixed baudrate: 1,000,000 bps
-- Fixed protocol: SCS (1)
+原始值2048对应已标定关节零位，4096计数为360°。根据用户手动观察，本机默认1～5号相对编码器反向，6号保持正向；此默认方向用于反馈角度和模型显示，也预选在方向下拉框中。角度带 `*` 表示尚未应用本次会话的控制方向；启用控制前仍须点击“应用方向 / 行程”，显示默认值不会自动授予运动权限。显示实际测量值时不按模型通用±90°偷偷截断，也不改写实物零位。
 
-### Usage
+### 逐关节确认与控制
 
-1. Open the application in a supported browser
-2. Click "Connect Real Robot" in the control panel
-3. Select the appropriate serial port when prompted
-4. Use keyboard controls (Q/A, W/S, etc.) to move both virtual and real robots
+1. 展开“单关节调试与控制”，选择关节。先在扭矩关闭时向关节正方向轻移，观察原始值增减，选择正方向并“应用方向 / 行程”；该操作只保存本次会话配置，不写舵机。
+2. 没有确认实测行程时，不勾选行程确认。可在已确认小幅空间无障碍、支撑稳后启用**一个**关节，再用±0.5°点动；累计目标限制在启用位置±2°。夹爪正向必须是张开，负角度目标始终拒绝。
+3. “启用选中关节”会先重新读取当前位置，拒绝其他舵机已开启扭矩的情况；依次设置临时转矩上限150/1000、加速度5、速度60，然后以**实时当前位置**作为首个2字节位置目标。STS写入目标位置可能自动开启扭矩，所以首个目标绝不能是历史目标或0。15%是寄存器限制比例，不是已标定夹持力，也不保证能托住大臂；持续提供支撑。
+4. 实测确认方向和安全行程后，填写最小/最大角度并勾选确认。角度范围须落在模型±90°以内，夹爪为0°～已确认最大开度。允许输入单关节目标，每次相对实测角度最多1°。没有绕圈取模、无整臂同步或自动归零。
+5. 网页继续显示**实际反馈**，目标输入不会伪装成已到位状态。停止目标会读取当前角度并请求保持；不自动关闭扭矩。关闭扭矩需要明确勾选已支撑，并向六个舵机发出关闭命令。
+
+真实连接期间禁用仿真角度、键盘与逆解动作，这些入口不会写真实舵机。方向/行程每次新串口连接重新确认，不从浏览器自动恢复控制权限。
+
+### 故障与限制
+
+- 反馈超过750ms、回复缺失、舵机状态异常或供电不在6～7.4V时拒绝运动；写入失败不盲重试、不自动回到历史位置。故障后可能仍有扭矩，需要检查实物、支撑后明确关闭。
+- 页面失联或心跳超过3秒，本地服务尝试停止当前目标并断开串口，保留保持扭矩以免自动坠落。浏览器刷新、Vite热重载或进程退出不会自动重新启用或恢复运动。
+- 软件停止依赖通信，**不是硬件急停**。串口或进程故障时不能保证停止；准备断开外接电源，并注意断电后关节失去保持力。
+- 未实现碰撞检测、力反馈或负载下电源能力验证。模型±90°不是实物行程；闭合零位也不是可以继续施力顶住的目标。
+- 同一串口不能同时由网页服务、其他SDK脚本或官方调试软件占用。测试后需断开网页连接，才能用其他程序访问。
+
+### 验证
+
+```bash
+npm test
+npm run build
+~/anaconda3/envs/arm-servo/bin/python -B -m unittest discover -s tests -p test_servo_worker.py -v
+```
+
+Node测试覆盖只读连接、反馈转换、方向/范围验证、单关节点动、夹爪负角度拒绝、陈旧/异常反馈、停止、释放及同源/单控制端限制。Python测试使用模拟舵机验证2字节位置写入、临时限制设置顺序、禁止EEPROM写入；不打开串口、不运动实物。
+实物验证范围为网页连接读取、六舵机显示、模型跟随测量数据和持续扭矩关闭；运动路径仅做模拟测试，真实试动需要另行操作。
+
+2026-11-16本机只读测速：原约5Hz，20Hz设置实测19.90Hz（600帧/约30秒），平均读取4.46ms。40Hz设置可达到约39.67Hz，但测试中有校验失败及短暂低电压读数；20Hz测试中也出现6号5.2V读数。因此当前默认20Hz，测速不等于供电/通信已完全稳定，开启实物运动前需另行核查。异常帧不更新模型，不放宽原有状态/电压检查。
