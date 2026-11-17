@@ -48,3 +48,13 @@ test('Python 服务支持目标逆解和闭合的固定指尖路径', async t =>
   assert.deepEqual(orientation.frames[0], orientation.frames.at(-1));
   assert.ok(orientation.max_orientation_change_deg > 30);
 });
+
+test('hardware FK keeps out-of-limit measured poses, while IK targets obey application limits',async t=>{
+  const service=createKinematicsService();t.after(()=>service.close());const angles=[0,96,-100,-101,-9,.6];
+  const actual=await service.calculate(angles,{hardware:true});assert.ok(actual.xyz_mm.every(Number.isFinite));
+  await assert.rejects(service.inverse(actual.xyz_mm,angles,true,{hardware:true,continuous:true}),/限位/);
+  const solution=await service.inverse([100,50,350],[0,0,0,0,0,.6],true,{hardware:true,continuous:true});
+  assert.equal(solution.success,true);assert.ok(solution.error<=.1);assert.ok(Math.abs(solution.angles_deg[5]-.6)<1e-8);
+  assert.ok(solution.angles_deg.slice(0,5).every(v=>v>=-90&&v<=90));
+  await assert.rejects(service.inverse(actual.xyz_mm,[0,0,0,0,0,91],true,{hardware:true}),/限位/);
+});

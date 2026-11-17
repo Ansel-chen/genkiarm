@@ -4,7 +4,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
         <meta charset="utf-8"/>
 
-        <title>黑马GenkiPi模拟器</title>
+        <title>GenkiArm 机械臂控制</title>
 
         <style>
             html, body {
@@ -596,11 +596,14 @@
 .hardware-panel label { display:block; margin:10px 0; font-size:13px; }.hardware-panel input[type=number],.hardware-panel select { box-sizing:border-box; width:100%; padding:7px; margin-top:4px; }
 .hardware-panel input[type=checkbox] { margin-right:5px; }.hardware-panel button { margin:5px 0; padding:9px; width:100%; border:0; border-radius:4px; background:#267e98; color:white; cursor:pointer; }
 .hardware-panel button:disabled { opacity:.4; cursor:default; }.hardware-inline { display:flex; gap:8px; }.hardware-inline>* { flex:1; min-width:0; }
-.hardware-scroll { overflow-x:auto; }.hardware-panel table { border-collapse:collapse; width:100%; font-size:11px; white-space:nowrap; }.hardware-panel td,.hardware-panel th { padding:7px 3px; border-bottom:1px solid #38505a; text-align:left; }.hardware-note { color:#acc6cc; }
+.hardware-scroll { overflow-x:auto; }.hardware-panel td input[type=number] { width:90px; margin:0; padding:7px 4px; }.hardware-panel table { border-collapse:collapse; width:100%; font-size:11px; white-space:nowrap; }.hardware-panel td,.hardware-panel th { padding:7px 3px; border-bottom:1px solid #38505a; text-align:left; }.hardware-note { color:#acc6cc; }
+body.direct-hardware-mode #tipPositionPanel, body.direct-hardware-mode #servoAngleSection, body.direct-hardware-mode #keyboardControlSection, body.direct-hardware-mode #controlPanel > .global-controls { display:none; }
+body.direct-hardware-mode .hardware-panel { margin-top:0; }
+body.direct-hardware-mode .control-methods > br { display:none; }
 @media (max-width: 1000px) { body.hardware-live #tipPositionPanel { display:none; } body.hardware-live #controlPanel { width:300px; } }
 #hardwareStop { background:#ab7029; }#hardwareRelease { background:#9c4141; }
 </style></head>
-    <body>
+    <body class="direct-hardware-mode">
 
 
         <!-- 添加舵机限位和错误提醒框 -->
@@ -648,7 +651,7 @@
 
         <div class="control-panel" id="controlPanel">
             <div class="panel-header">
-                <h3>黑马GenkiPi模拟器 </h3>
+                <h3>GenkiArm 机械臂控制</h3>
                 <span id="hideControls" style="cursor: pointer; padding: 0 5px;">×</span>
             </div>
 
@@ -725,30 +728,26 @@
 
                 <br>
                 <section id="hardwarePanel" class="hardware-panel" aria-label="真实机械臂">
-                    <h3>真实机械臂 · USB</h3>
-                    <p id="hardwareStatus" role="status">未连接。连接只读取位置，不开启扭矩。</p>
-                    <button id="connectRealRobot" type="button" class="connect-button">连接并读取实物</button>
-                    <div class="hardware-scroll"><table><thead><tr><th>ID / 关节</th><th>实际角度</th><th>原始值</th><th>电压</th><th>扭矩</th></tr></thead><tbody id="hardwareReadings"></tbody></table></div>
-                    <p id="hardwareFreshness">尚无实物反馈</p>
-                    <p class="hardware-note">角度以已标定的 2048 为零位。本机方向：1～5号反向，6号正向。* 表示尚未应用本次会话的控制方向；模型位置由实物反馈更新。</p>
-                    <details><summary>单关节调试与控制</summary>
-                        <label>选择关节 <select id="hardwareJoint"></select></label>
-                        <label>角度正向 <select id="hardwareDirection"><option value="">待确认</option><option value="1">编码器增大</option><option value="-1">编码器减小</option></select></label>
-                        <p class="hardware-note">可在扭矩关闭、支撑机械臂时手动向关节正向移动，观察原始值确认方向；夹爪正向必须是张开。</p>
-                        <div class="hardware-inline"><label>最小角度 <input id="hardwareMin" type="number" step="0.1" placeholder="实测值"></label><label>最大角度 <input id="hardwareMax" type="number" step="0.1" placeholder="实测值"></label></div>
-                        <label><input id="hardwareLimitsConfirmed" type="checkbox"> 已确认方向和以上可用行程（夹爪最小值为 0°）</label>
-                        <button id="hardwareSaveMap" type="button">应用方向 / 行程（不运动）</button>
-                        <p class="hardware-note">方向和行程仅保存在本次串口会话。未确认行程时，也可输入绝对目标角度，每次最多变化 1°，累计偏离启用位置不超过 2°。</p>
-                        <label><input id="hardwareSupported" type="checkbox"> 已支撑机械臂，选中关节的小幅活动空间无障碍</label>
-                        <button id="hardwareArm" type="button">启用选中关节 · 保持当前位置</button>
-                        <div class="hardware-inline"><button id="hardwareJogMinus" type="button">−0.5°</button><button id="hardwareJogPlus" type="button">+0.5°</button></div>
-                        <label>目标角度 <input id="hardwareTarget" type="number" step="0.1" placeholder="绝对角度，例如 -8.6"></label>
-                        <button id="hardwareMove" type="button">执行输入角度（每次最多变化 1°）</button>
-                        <p class="hardware-note">输入的是相对标定零位的绝对角度。例如当前 −9.1°，输入 −8.6°，移动约 +0.5°。编辑数值不会运动，点击执行才发送目标。</p>
-                        <button id="hardwareStop" type="button">停止目标 · 保持当前位置</button>
-                        <button id="hardwareRelease" type="button">关闭扭矩（先支撑，会失去保持力）</button>
-                    </details>
-                    <p class="hardware-note">真实连接期间，仿真角度、键盘和整臂动作不驱动实物。失去通信后软件无法保证停止，请准备断开外接电源。</p>
+                    <h3>真实机械臂 · 四种移动方式</h3>
+                    <p id="hardwareStatus" role="status">连接只读取位置；点击运行才驱动实物。</p>
+                    <button id="connectRealRobot" type="button" class="connect-button">连接机械臂</button>
+                    <label>移动方式<select id="hardwareMode"><option value="angles">① 输入关节角度</option><option value="xyz">② 输入末端 XYZ</option><option value="drag">③ 拖动末端 XYZ，点击运行</option><option value="keyboard">④ 键盘移动末端</option></select></label>
+                    <label>运行速度 <output id="hardwareSpeedValue">20</output> <span id="hardwareSpeedUnit">°/s</span><input id="hardwareSpeed" type="range" min="1" max="60" step="1" value="20" style="width:100%"></label>
+                    <p id="hardwareActualXyz" class="hardware-note">等待末端位置反馈</p>
+                    <p class="hardware-note">目标软件限位：1～5号 −90°～90°，6号 0°～90°。范围内仍需留意结构碰撞和负载。</p>
+                    <div id="hardwareJointMode"><div class="hardware-scroll"><table><thead><tr><th>关节</th><th>实际角度</th><th>目标角度 / °</th></tr></thead><tbody id="hardwareReadings"></tbody></table></div></div>
+                    <div id="hardwareCartesianMode" hidden>
+                        <div class="hardware-inline"><label>X / mm<input id="hardwareX" type="number" step="any"></label><label>Y / mm<input id="hardwareY" type="number" step="any"></label><label>Z / mm<input id="hardwareZ" type="number" step="any"></label></div>
+                        <button id="hardwareUseCurrent" type="button">使用当前末端位置</button>
+                        <p class="hardware-note">Base 坐标系，位置点为模型活动手指指尖。夹爪开合保持当前值。</p>
+                    </div>
+                    <p id="hardwareKeyboardHint" hidden>点击3D画面后：W/S 前后（±X），A/D 左右（±Y），↑/↓ 升降（±Z）。按住移动，松开停止；速度单位mm/s。</p>
+                    <p id="hardwareDragHint" hidden>拖动红X、绿Y、蓝Z箭头调整橙色目标点；点击运行后实物才移动，模型显示实际反馈。</p>
+                    <div class="hardware-inline"><button id="hardwareRun" type="button">运行</button><button id="hardwareStop" type="button">停止</button></div>
+                    <button id="hardwareStandby" type="button">返回待机姿势</button>
+                    <p class="hardware-note">待机角度：0°、90°、−90°、−90°、0°、0°；按速度滑块（°/s）执行。报警或失联时需先排除故障。</p>
+                    <p id="hardwareFreshness">连接后自动填入当前姿态。</p>
+                    <p class="hardware-note">角度为绝对角度，XYZ单位mm；点击运行、返回待机或按移动键会驱动实物，停止保持当前位置。停止依赖USB通信；失联时可断开外接电源。</p>
                 </section>
 
             </div>

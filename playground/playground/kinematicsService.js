@@ -66,8 +66,8 @@ export function createKinematicsService({ python = process.env.KINEMATICS_PYTHON
   }
 
   return {
-    calculate: angles => request('position', { angles }),
-    inverse: (target, angles, keepGripper) => request('inverse', { target_xyz_mm: target, angles, keep_gripper: keepGripper }),
+    calculate: (angles, { hardware = false } = {}) => request('position', { angles, hardware }),
+    inverse: (target, angles, keepGripper = true, { hardware = false, continuous = false } = {}) => request('inverse', { target_xyz_mm: target, angles, keep_gripper: keepGripper, hardware, continuous }),
     fixedTip: (angles, motion = 'arm') => request('fixed_tip', { angles, motion }),
     close() {
       closed = true;

@@ -2,10 +2,13 @@
 
 import json
 import sys
+from pathlib import Path
 
 from kinematics import fingertip_offset, forward_kinematics
 from inverse_kinematics import inverse_kinematics
 from fixed_tip_motion import plan_fixed_tip_motion, plan_fixed_tip_orientation
+
+HARDWARE_LIMITS = json.loads((Path(__file__).resolve().parents[1] / 'hardwarePolicy.json').read_text())['jointLimits']
 
 
 def main():
@@ -16,9 +19,12 @@ def main():
             method = message.get("method", "position")
             if method == "inverse":
                 angles = message["angles"]
+                hardware = message.get("hardware", False)
+                limits = HARDWARE_LIMITS if hardware else None
                 data = inverse_kinematics(
                     message["target_xyz_mm"], unit="mm", initial_angles=angles,
-                    tolerance=0.1, max_iterations=250, restarts=3,
+                    tolerance=0.1, max_iterations=250, restarts=0 if message.get("continuous", False) else 3,
+                    joint_limits_deg=limits,
                     fixed_angles={6: angles[5]} if message.get("keep_gripper", True) else None,
                 )
             elif method == "fixed_tip":
@@ -28,7 +34,7 @@ def main():
                 planner = plan_fixed_tip_orientation if motion == "orientation" else plan_fixed_tip_motion
                 data = planner(message["angles"])
             elif method == "position":
-                data = {"xyz_mm": forward_kinematics(message["angles"], unit="mm"),
+                data = {"xyz_mm": forward_kinematics(message["angles"], unit="mm", enforce_limits=not message.get("hardware", False)),
                         "tip_offset_m": fingertip_offset()}
             else:
                 raise ValueError("未知运动学计算类型。")

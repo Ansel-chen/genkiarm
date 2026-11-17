@@ -5,6 +5,9 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { HardwareController } from './hardwareController.js';
+import { createKinematicsService } from './kinematicsService.js';
+
+const motionOps = ['run', 'run_xyz', 'standby'];
 
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 export function createServoWorker() {
@@ -21,7 +24,8 @@ export function createServoWorker() {
     let value; try { value = JSON.parse(line); } catch { return; }
     const request = pending.get(value.id); if (!request) return;
     clearTimeout(request.timer); pending.delete(value.id);
-    if (value.ok) request.resolve(value.result); else request.reject(new Error(value.error));
+    if (value.ok) request.resolve(value.result);
+    else { const error = new Error(value.error); if (typeof value.motion_uncertain === 'boolean') error.motionUncertain = value.motion_uncertain; request.reject(error); }
   });
   return {
     call(op, args = {}) {
@@ -36,18 +40,48 @@ export function createServoWorker() {
     close() { child.stdin.end(); },
   };
 }
-export function attachHardwareServer(http, { ioFactory = createServoWorker, pollMs = 50 } = {}) {
+// The same serial lane is shared by polling, Run and the fast Stop path.
+export function serializeServoIo(raw) {
+  let tail = Promise.resolve();
+  return { call(op,args) { const work = tail.then(() => raw.call(op,args)); tail = work.catch(() => {}); return work; }, close() { void tail.finally(() => raw.close()); } };
+}
+export function attachHardwareServer(http, { ioFactory = createServoWorker, kinematicsFactory = createKinematicsService, pollMs = 50 } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
-  let io; let controller; let owner = null; let busy = false; let commandWaiting = false; let heartbeat = 0; let closed = false;
+  let io; let kinematics; let controller; let stopTask = null; let owner = null; let busy = false; let heartbeat = 0; let closed = false;
+  const queue = [];
+  let deliveredFaultGeneration = 0;
   const send = (socket, message) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const broadcast = () => {
-    const state = controller?.snapshot() ?? { connected: false, armed: null, maps: [], samples: [], updatedAt: 0, error: null };
-    for (const client of wss.clients) send(client, { type: 'state', ...state, owned: client === owner, available: owner === null || client === owner });
+    const state = controller?.snapshot() ?? { connected: false, running: false, samples: [], updatedAt: 0, error: null };
+    if ((state.faultGeneration || 0) !== deliveredFaultGeneration) {
+      deliveredFaultGeneration = state.faultGeneration;
+      for (let i = queue.length-1; i >= 0; i--) if (motionOps.includes(queue[i].message.op)) result(queue.splice(i,1)[0], false, '舵机报警，待执行目标已取消', null, true);
+    }
+    for (const client of wss.clients) send(client, { type: 'state', ...state, owned: client === owner, available: true });
   };
+  const result = (job, ok, error, data, cancelled = false) => send(job.socket, { type: 'result', id: job.message.id, op: job.message.op, ok, cancelled, ...(error ? { error } : {}), ...(data ? { data } : {}) });
+  async function pump() {
+    if (busy || stopTask || closed || !queue.length) return;
+    const job = queue.shift(); const { socket, message } = job; busy = true;
+    try {
+      if (socket.readyState !== WebSocket.OPEN) throw new Error('操作页面已断开');
+      if (message.op === 'connect') {
+        if (!io) { io = serializeServoIo(ioFactory()); kinematics = kinematicsFactory(); controller = new HardwareController(io, () => Date.now(), kinematics); }
+        owner = socket; heartbeat = Date.now();
+      } else if (!controller?.connected) throw new Error('请先连接机械臂');
+      if ([...motionOps,'stop'].includes(message.op)) { owner = socket; heartbeat = Date.now(); }
+      let data;
+      if (message.op !== 'connect' || !controller.connected) data = await controller[message.op](message.args || {});
+      if (message.op === 'disconnect') owner = null;
+      result(job, true, null, data);
+    } catch (error) {
+      if (message.op === 'connect' && !controller?.connected) owner = null;
+      result(job, false, error.message, null, error.cancelled === true);
+    } finally { busy = false; broadcast(); void pump(); }
+  }
   const upgrade = (request, socket, head) => {
     if (new URL(request.url, 'http://localhost').pathname !== '/hardware-ws') return;
     const host = request.headers.host;
-    // No cross-origin or remote-host access to physical actuators.
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host || '') || request.headers.origin !== `http://${host}`) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return;
     }
@@ -55,63 +89,58 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, poll
   };
   http.on('upgrade', upgrade);
   wss.on('connection', socket => {
-    broadcast();
-    socket.on('error', () => {});
-    socket.on('message', async raw => {
+    broadcast(); socket.on('error', () => {});
+    socket.on('message', raw => {
       let message;
       try {
         message = JSON.parse(raw.toString());
         if (message.op === 'heartbeat') { if (owner === socket) heartbeat = Date.now(); return; }
-        if (!['connect', 'disconnect', 'configure', 'arm', 'move', 'stop', 'release'].includes(message.op)) throw new Error('不支持的操作');
-        if (commandWaiting) throw new Error('上一操作仍在等待，请稍后重试');
-        if (owner && owner !== socket) throw new Error('另一网页正在使用机械臂');
-        if (message.op !== 'connect' && owner !== socket) throw new Error('请先连接机械臂');
-        // Let an in-flight read finish; reserve the next turn for the user command.
-        // Faster telemetry must not starve stop/release or interleave SDK transactions.
-        commandWaiting = true;
-        try {
-          const deadline = Date.now() + 4500;
-          while (busy) {
-            if (Date.now() >= deadline) throw new Error('串口操作等待超时，请检查实物');
-            await new Promise(resolve => setTimeout(resolve, 2));
+        if (!['connect', 'disconnect', ...motionOps, 'stop'].includes(message.op)) throw new Error('不支持的操作');
+        if (message.op !== 'connect' && !controller?.connected) throw new Error('请先连接机械臂');
+        if (motionOps.includes(message.op)) controller.assertNoDeviceFaults();
+        const job = { socket, message };
+        if (message.op === 'stop') {
+          controller.cancelPlans();
+          for (let i = queue.length-1; i>=0; i--) {
+            if (motionOps.includes(queue[i].message.op)) result(queue.splice(i,1)[0],false,'运行已被停止取消',null,true);
           }
-          if (socket.readyState !== WebSocket.OPEN) throw new Error('操作页面已断开');
-          if (owner && owner !== socket) throw new Error('另一网页正在使用机械臂');
-          busy = true;
-        } finally { commandWaiting = false; }
-        try {
-          if (message.op === 'connect') {
-            if (controller?.connected) throw new Error('串口已连接');
-            if (!io) { io = ioFactory(); controller = new HardwareController(io); }
-            owner = socket; heartbeat = Date.now();
+          owner = socket; heartbeat = Date.now();
+          // IK runs outside the serial lane: Stop need not wait for it to finish.
+          if (stopTask) { void stopTask.then(() => result(job,true), error => result(job,false,error.message)); return; }
+          stopTask = controller.stop();
+          void stopTask.then(data => result(job,true,null,data), error => result(job,false,error.message))
+            .finally(() => { stopTask=null; broadcast(); void pump(); });
+          return;
+        } else {
+          if (message.op === 'standby') {
+            controller.cancelPlans();
+            for (let i = queue.length-1; i >= 0; i--) if (motionOps.includes(queue[i].message.op)) result(queue.splice(i,1)[0],false,'旧目标已被返回待机姿势取消',null,true);
+          } else if (motionOps.includes(message.op) && controller?.planning) controller.cancelPlans();
+          if (message.op === 'run_xyz' && message.args?.continuous) {
+            for (let i=queue.length-1;i>=0;i--) if (queue[i].message.op === 'run_xyz' && queue[i].message.args?.continuous) result(queue.splice(i,1)[0],false,'拖动目标已更新',null,true);
           }
-          const fn = controller[message.op].bind(controller);
-          await fn(message.args || {});
-          if (message.op === 'disconnect') owner = null;
-          send(socket, { type: 'result', id: message.id, ok: true });
-        } finally { busy = false; broadcast(); }
-      } catch (error) {
-        if (message?.op === 'connect' && !controller?.connected) owner = null;
-        send(socket, { type: 'result', id: message?.id, ok: false, error: error.message }); broadcast();
-      }
+          if (queue.length >= 4) throw new Error('上一操作仍在处理');
+          if (message.op === 'standby') queue.unshift(job); else queue.push(job);
+        }
+        void pump();
+      } catch (error) { send(socket, { type: 'result', id: message?.id, ok: false, error: error.message }); }
     });
     socket.on('close', () => { if (owner === socket) heartbeat = 0; });
   });
   const timer = setInterval(async () => {
-    if (busy || commandWaiting || !controller?.connected || closed) return;
+    if (busy || stopTask || queue.length || !controller?.connected || closed) return;
     busy = true;
     try {
       if (owner && (owner.readyState !== WebSocket.OPEN || Date.now() - heartbeat > 3000)) {
         await controller.stop(); await controller.disconnect(); owner = null;
       } else await controller.poll();
     } catch (error) { controller.error = error.message; }
-    finally { busy = false; broadcast(); }
+    finally { busy = false; broadcast(); void pump(); }
   }, pollMs);
   const close = () => {
     closed = true; clearInterval(timer); http.off('upgrade', upgrade);
     for (const client of wss.clients) client.terminate();
-    // No writes during a development reload or process shutdown.
-    io?.close(); wss.close();
+    controller?.cancelPlans(); io?.close(); kinematics?.close(); wss.close();
   };
   http.once('close', close);
   return { close };

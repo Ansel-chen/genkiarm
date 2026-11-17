@@ -146,15 +146,15 @@ def _finite_values(values, count, label):
     return np.asarray(values, dtype=float)
 
 
-def joint_transforms(angles_deg, *, urdf_path=DEFAULT_URDF):
+def joint_transforms(angles_deg, *, urdf_path=DEFAULT_URDF, enforce_limits=True):
     """返回每个关节的初始、运动、局部及相对 Base 的累计变换矩阵。"""
     angles = _finite_values(angles_deg, 6, "angles_deg")
-    if np.any(np.abs(angles) > 90):
+    if enforce_limits and np.any(np.abs(angles) > 90):
         raise ValueError("六个关节角度都必须在 -90～90 度之间。")
     total = np.eye(4)
     steps = []
     for joint, angle in zip(load_joint_chain(urdf_path), np.deg2rad(angles)):
-        if not joint.lower - 1e-12 <= angle <= joint.upper + 1e-12:
+        if enforce_limits and not joint.lower - 1e-12 <= angle <= joint.upper + 1e-12:
             raise ValueError(f"{joint.name} 超出 URDF 关节限位。")
         # 1. 放置关节原点；2. 应用安装时的初始朝向；3. 绕自身转轴旋转。
         origin = translation(*joint.xyz) @ rpy_rotation(*joint.rpy)
@@ -167,22 +167,22 @@ def joint_transforms(angles_deg, *, urdf_path=DEFAULT_URDF):
     return steps
 
 
-def forward_transform(angles_deg, *, tip_offset=None, urdf_path=DEFAULT_URDF):
+def forward_transform(angles_deg, *, tip_offset=None, urdf_path=DEFAULT_URDF, enforce_limits=True):
     """返回 4×4 的 T_Base_tip；旋转无量纲，平移列单位为米。"""
-    steps = joint_transforms(angles_deg, urdf_path=urdf_path)
+    steps = joint_transforms(angles_deg, urdf_path=urdf_path, enforce_limits=enforce_limits)
     offset = _finite_values(fingertip_offset(urdf_path) if tip_offset is None else tip_offset, 3, "tip_offset")
     # 6 号关节原点 → 真正选定的指尖点，还需要最后这一次局部平移。
     return steps[-1]["base"] @ translation(*offset)
 
 
-def forward_kinematics(angles_deg, *, unit="m", tip_offset=None, urdf_path=DEFAULT_URDF):
+def forward_kinematics(angles_deg, *, unit="m", tip_offset=None, urdf_path=DEFAULT_URDF, enforce_limits=True):
     """输入 [q1,...,q6]（度），输出指尖 (x,y,z)，默认米，可选 unit='mm'。
 
     tip_offset 是相对于 zhua 坐标系的三维局部偏移，始终以米传入。
     """
     if unit not in ("m", "mm"):
         raise ValueError("unit 只能是 'm' 或 'mm'。")
-    transform = forward_transform(angles_deg, tip_offset=tip_offset, urdf_path=urdf_path)
+    transform = forward_transform(angles_deg, tip_offset=tip_offset, urdf_path=urdf_path, enforce_limits=enforce_limits)
     scale = 1000 if unit == "mm" else 1
     return tuple(float(v) for v in transform[:3, 3] * scale)
 

@@ -29,6 +29,8 @@ import { SERVO_JOINTS, setupServoAngleControls } from './servoAngleControls.js';
 import { setupServoWebSocketClient } from './servoWebSocketClient.js';
 import { setupTipPositionDisplay } from './tipPositionDisplay.js';
 import { setupInverseControls } from './inverseControls.js';
+import { setupEndEffectorControls } from './endEffectorControls.js';
+import { setupKeyboardCartesianControls } from './keyboardCartesianControls.js';
 
 // 声明为全局变量
 let scene, camera, renderer, controls;
@@ -38,6 +40,7 @@ let keyboardUpdate;
 let servoAngleControls;
 let servoWebSocketClient;
 let inverseControls;
+let cartesianKeyboard;
 
 init();
 render();
@@ -59,6 +62,7 @@ function init() {
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.5;
   document.body.appendChild(renderer.domElement);
+  renderer.domElement.tabIndex = 0;
 
   const directionalLight = new DirectionalLight(0xffffff, 1.0);
   directionalLight.castShadow = true;
@@ -173,6 +177,9 @@ function init() {
         servoAngleControls.cancel();
         inverseControls?.cancel('键盘控制已接管。');
       });
+      cartesianKeyboard?.dispose();
+      cartesianKeyboard = setupKeyboardCartesianControls({ domElement:renderer.domElement });
+      setupEndEffectorControls({ robot:window.robot,scene,camera,domElement:renderer.domElement,orbitControls:controls });
       const positionDisplay = setupTipPositionDisplay(window.robot);
       const readAngles = () => SERVO_JOINTS.map(({ name }) => MathUtils.radToDeg(window.robot.joints[name].angle));
       servoWebSocketClient = setupServoWebSocketClient(servoAngleControls, {
@@ -238,6 +245,7 @@ function render(time = 0) {
   if (keyboardUpdate) {
     keyboardUpdate();
   }
+  cartesianKeyboard?.update(time);
   servoAngleControls?.update(time);
   inverseControls?.update(time);
   servoWebSocketClient?.update(time);

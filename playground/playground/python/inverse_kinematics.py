@@ -69,7 +69,7 @@ def _damped_step(jacobian, error, q, lower, upper, damping):
 def inverse_kinematics(target_xyz, *, initial_angles=None, unit="m", tolerance=None,
                        max_iterations=300, restarts=6, damping=0.01, max_step_deg=8.0,
                        tip_offset=None, urdf_path=DEFAULT_URDF, random_seed=0,
-                       record_history=False, fixed_angles=None):
+                       record_history=False, fixed_angles=None, joint_limits_deg=None):
     """返回结果字典，angles_deg 是六个角度；success 表示位置误差达到容差。
 
     target_xyz、actual_xyz、error、tolerance 使用 unit（m 或 mm）。
@@ -94,10 +94,17 @@ def inverse_kinematics(target_xyz, *, initial_angles=None, unit="m", tolerance=N
     _positive(damping, "damping")
     _positive(max_step_deg, "max_step_deg")
     specs = load_joint_chain(urdf_path)
-    lower = np.maximum(-math.pi / 2, [joint.lower for joint in specs])
-    upper = np.minimum(math.pi / 2, [joint.upper for joint in specs])
+    if joint_limits_deg is None:
+        lower = np.maximum(-math.pi / 2, [joint.lower for joint in specs])
+        upper = np.minimum(math.pi / 2, [joint.upper for joint in specs])
+    else:
+        limits = [_numbers(pair, 2, "joint_limits_deg") for pair in joint_limits_deg]
+        if len(limits) != 6:
+            raise ValueError("joint_limits_deg 需要六组角度范围。")
+        lower = np.deg2rad([pair[0] for pair in limits])
+        upper = np.deg2rad([pair[1] for pair in limits])
     if np.any(lower > upper):
-        raise ValueError("URDF 限位与 -90°～90° 的允许区间不相交。")
+        raise ValueError("关节角度范围无效。")
     start = _numbers([0] * 6 if initial_angles is None else initial_angles, 6, "initial_angles")
     start = np.deg2rad(start)
     if np.any(start < lower - 1e-12) or np.any(start > upper + 1e-12):
@@ -117,7 +124,7 @@ def inverse_kinematics(target_xyz, *, initial_angles=None, unit="m", tolerance=N
     offset = _numbers(fingertip_offset(urdf_path) if tip_offset is None else tip_offset, 3, "tip_offset")
 
     def position(q):
-        return np.asarray(forward_kinematics(np.rad2deg(q), tip_offset=offset, urdf_path=urdf_path))
+        return np.asarray(forward_kinematics(np.rad2deg(q), tip_offset=offset, urdf_path=urdf_path, enforce_limits=joint_limits_deg is None))
 
     rng = np.random.default_rng(random_seed)
     starts = [start] + [rng.uniform(lower, upper) for _ in range(restarts)]
