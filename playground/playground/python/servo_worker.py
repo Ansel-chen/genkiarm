@@ -14,6 +14,7 @@ servo = None
 max_torque = {}
 speed_scales = {}
 prepared = set()
+teaching = False
 SPEED = 200
 ACCELERATION = 10
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'hardwarePolicy.json').read_text())
@@ -106,7 +107,7 @@ def validate_pose(positions, speeds):
     if not isinstance(positions, list) or len(positions) != 6 or any(type(p) is not int or not 0 <= p <= 4095 for p in positions):
         raise ValueError('六个目标位置必须为有效编码器值')
     for index, position in enumerate(positions):
-        angle = (position - 2048) * 360 / 4096 * POLICY['directions'][index]
+        angle = (position - 2048) * 360 / 4096 * POLICY['directions'][index] - POLICY['zeroOffsetsDeg'][index]
         minimum, maximum = POLICY['jointLimits'][index]
         if not minimum <= angle <= maximum:
             raise ValueError(f'{index+1}号目标超出软件限位 {minimum}°～{maximum}°')
@@ -166,7 +167,7 @@ def checked_run_pose(positions, speeds):
         raise failure from error
 
 def handle(command):
-    global port, servo, max_torque, speed_scales, prepared
+    global port, servo, max_torque, speed_scales, prepared, teaching
     op = command['op']
     args = command.get('args') or {}
     if op == 'connect':
@@ -207,11 +208,35 @@ def handle(command):
             port.closePort()
         port = servo = None
         max_torque = {}; prepared = set()
+        teaching = False
         return True
     if port is None:
         raise ValueError('串口尚未连接')
     if op == 'read':
         return [sample(sid) for sid in range(1, 7)]
+    if op == 'teach_release':
+        teaching = True
+        failures = []
+        for sid in range(1, 7):
+            try:
+                if read(sid, 40, 1, allow_alarm=True)[0] != 0:
+                    write(sid, 40, 0)
+            except Exception as error:
+                failures.append(str(error))
+        for sid in range(1, 7):
+            try:
+                if read(sid, 40, 1, allow_alarm=True)[0] != 0:
+                    failures.append(f'{sid}号扭矩未释放')
+            except Exception as error:
+                failures.append(str(error))
+        if failures:
+            raise RuntimeError('扭矩未全部确认：' + '；'.join(failures))
+        return True
+    if op == 'teach_exit':
+        teaching = False
+        return True
+    if teaching and op in ('run', 'stop'):
+        raise RuntimeError('示教模式锁定运动')
     if op == 'run':
         return run_pose(args.get('positions'), args.get('speeds_deg_s'))
     if op == 'stop':

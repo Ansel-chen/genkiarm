@@ -10,25 +10,25 @@ function fixture() {
 }
 test('connect and telemetry stay read-only; the model follows measured positions with corrected directions',async()=>{
   const {c,samples,calls}=fixture();await c.connect();samples.forEach(s=>s.position=2162);await c.poll();
-  const angles=c.snapshot().samples.map(s=>s.angle);assert.ok(angles.slice(0,5).every(a=>a< -10));assert.ok(angles[5]>10);
+  const angles=c.snapshot().samples.map(s=>s.angle);assert.ok(angles.slice(0,4).every(a=>a< -10));assert.ok(angles[5]>10);
   assert.deepEqual(calls.map(x=>x.op),['connect','read','read']);assert.ok(samples.every(s=>s.torque===0));
 });
 test('Run accepts a complete large-angle pose directly, without support/arming/travel/step gates',async()=>{
   const {c,calls}=fixture();await c.connect();await c.run({angles:[45,-30,60,15,-20,10]});
-  assert.deepEqual(calls.find(x=>x.op==='run').args.positions,[1536,2389,1365,1877,2276,2162]);
+  assert.deepEqual(calls.find(x=>x.op==='run').args.positions,[1536,2389,1365,1877,2332,2162]);
   assert.ok(!calls.some(x=>['arm','configure','move'].includes(x.op)));
 });
 test('all six targets validate before any write: finite numbers, encodable angle and gripper closed boundary',async()=>{
   const {c,calls}=fixture();await c.connect();
-  for(const angles of [[0],[0,0,0,0,0,-1],[0,0,0,0,0,NaN],['0',0,0,0,0,0],[0,0,0,0,0,180]])await assert.rejects(c.run({angles}));
+  for(const angles of [[0],[0,0,0,0,0,-1.001],[0,0,0,0,0,NaN],['0',0,0,0,0,0],[0,0,0,0,0,180]])await assert.rejects(c.run({angles}));
   assert.equal(calls.filter(x=>x.op==='run').length,0);
   assert.equal(rawAngle(2048,-1),0);assert.equal(angleRaw(45,-1),1536);
-  assert.deepEqual(targetPositions([0,0,0,0,0,0]),Array(6).fill(2048));
+  assert.deepEqual(targetPositions([0,0,0,0,0,0]),[2048,2048,2048,2048,2105,2048]);
 });
 test('goal submission never replaces actual feedback; reached is based on all measured positions',async()=>{
   const {c,samples}=fixture();await c.connect();await c.run({angles:[30,0,0,0,0,0]});
   assert.equal(c.snapshot().samples[0].angle,0);assert.equal(c.running,true);
-  samples[0].position=1707;await c.poll();assert.equal(c.running,false);assert.ok(c.snapshot().samples[0].angle>29.9);
+  samples[0].position=1707;samples[4].position=2105;await c.poll();assert.equal(c.running,false);assert.ok(c.snapshot().samples[0].angle>29.9);
 });
 test('Stop works before Run, after a transient read error and after an uncertain write',async()=>{
   const f=fixture();const {c,calls}=f;await c.connect();await c.stop();
@@ -73,7 +73,7 @@ test('joint speed is carried to the SDK and invalid speeds are rejected before w
 
 test('all command targets use joint limits, but measured out-of-range angles stay visible and Stop works',async()=>{
   const f=fixture();await f.c.connect();
-  assert.deepEqual(targetPositions([-90,90,-90,90,-90,90]),[3072,1024,3072,1024,3072,3072]);
+  assert.deepEqual(targetPositions([-90,90,-90,90,-90,90]),[3072,1024,3072,1024,3129,3072]);
   for(let i=0;i<6;i++) for(const angle of [JOINT_LIMITS[i][0]-.001,JOINT_LIMITS[i][1]+.001]) {
     const angles=Array(6).fill(0);angles[i]=angle;await assert.rejects(f.c.run({angles}),/软件限位/);
   }
@@ -112,7 +112,7 @@ test('a failed automatic hold does not hide the alarming position or count it as
 });
 
 test('XYZ never sends an out-of-limit solution, including continuous drag/keyboard requests',async()=>{
-  const f=fixture();const kine=simpleKinematics();kine.inverse=async()=>({success:true,angles_deg:[0,0,-100,0,0,0]});
+  const f=fixture();const kine=simpleKinematics();kine.inverse=async()=>({success:true,angles_deg:[0,0,-110,0,0,0]});
   const c=new HardwareController(f.io,undefined,kine);await c.connect();
   for(const continuous of [false,true])await assert.rejects(c.run_xyz({target_xyz_mm:[1,0,0],continuous}),/软件限位/);
   assert.equal(f.calls.some(x=>x.op==='run'),false);
@@ -136,7 +136,7 @@ test('standby uses the saved six joint angles and requested speed, even when act
   assert.deepEqual(STANDBY_ANGLES,[0,90,-90,-90,0,0]);
   await f.c.standby({speed_deg_s:12,angles:Array(6).fill(10)});
   const sent=f.calls.find(x=>x.op==='run').args;
-  assert.deepEqual(sent.positions,[2048,1024,3072,3072,2048,2048]);assert.deepEqual(sent.speeds_deg_s,Array(6).fill(12));
+  assert.deepEqual(sent.positions,[2048,1024,3072,3072,2105,2048]);assert.deepEqual(sent.speeds_deg_s,Array(6).fill(12));
   await f.c.stop();assert.equal(f.c.running,false);
 });
 

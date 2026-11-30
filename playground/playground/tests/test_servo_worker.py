@@ -62,7 +62,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(len(enables),6);self.assertTrue(all(i>first_sync for i in enables))
         self.assertTrue(all(self.servo.torque.values()));self.assertEqual(self.servo.groupSyncWrite.params,{})
     def test_invalid_pose_or_voltage_rejected_before_any_write(self):
-        for target in [[0],[2048]*5+[2047],[2048]*5+[5000]]:
+        for target in [[0],[2048]*5+[2036],[2048]*5+[5000]]:
             with self.assertRaises(ValueError):worker.run_pose(target)
         self.servo.voltage=55
         with self.assertRaises(RuntimeError):worker.run_pose([2048]*6)
@@ -94,12 +94,23 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):worker.write(1,5,2)
         self.assertEqual(self.servo.events,[])
     def test_limits_are_enforced_again_in_serial_worker_before_any_write(self):
-        for sid in range(1,7):
-            for raw in ([1023,3073] if sid<6 else [2047,3073]):
+        for sid, bounds in enumerate([(967,3129), (955,3141), (898,3198), (887,3209), (1023,3186), (2036,3073)], 1):
+            for raw in bounds:
                 targets=[2048]*6;targets[sid-1]=raw
                 with self.assertRaisesRegex(ValueError,'软件限位'):worker.run_pose(targets)
         self.assertEqual(self.servo.events,[])
-        worker.run_pose([1024,3072,1024,3072,1024,3072])
+        worker.run_pose([968,956,3197,3208,1024,3072])
+        worker.run_pose([3128,3140,899,888,3185,2037])
+        worker.run_pose([2048,2048,2048,2048,2105,2037])
+        self.assertEqual(self.servo.goals[6],2037)
+    def test_joint5_software_offset_is_applied_to_limits_without_changing_stop_positions(self):
+        targets=[2048]*6;targets[4]=3185
+        worker.run_pose(targets)
+        targets[4]=3186
+        with self.assertRaisesRegex(ValueError,'5号目标超出软件限位'):worker.run_pose(targets)
+        self.servo.events.clear();self.servo.positions[5]=2105;worker.stop_motion()
+        self.assertEqual(self.servo.goals[5],2105)
+        self.assertFalse(any(event[0].startswith('write') for event in self.servo.events))
     def test_alarm_payload_is_retained_without_retry_and_all_six_are_read(self):
         self.servo.alarms[3]=32;self.servo.positions[3]=3206
         result=worker.handle({'op':'read'})

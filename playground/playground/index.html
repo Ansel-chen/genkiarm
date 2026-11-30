@@ -743,11 +743,31 @@ body.direct-hardware-mode .control-methods > br { display:none; }
                     </div>
                     <p id="hardwareKeyboardHint" hidden>点击3D画面后：W/S 前后（±X），A/D 左右（±Y），↑/↓ 升降（±Z）。按住移动，松开停止；速度单位mm/s。</p>
                     <p id="hardwareDragHint" hidden>拖动红X、绿Y、蓝Z箭头调整橙色目标点；点击运行后实物才移动，模型显示实际反馈。</p>
-                    <div class="hardware-inline"><button id="hardwareRun" type="button">运行</button><button id="hardwareStop" type="button">停止</button></div>
+                    <div class="hardware-inline"><button id="hardwareRun" type="button">运行</button><button id="hardwareStop" type="button">停止并保持</button></div>
                     <button id="hardwareStandby" type="button">返回待机姿势</button>
                     <p class="hardware-note">待机角度：0°、90°、−90°、−90°、0°、0°；按速度滑块（°/s）执行。报警或失联时需先排除故障。</p>
                     <p id="hardwareFreshness">连接后自动填入当前姿态。</p>
                     <p class="hardware-note">角度为绝对角度，XYZ单位mm；点击运行、返回待机或按移动键会驱动实物，停止保持当前位置。停止依赖USB通信；失联时可断开外接电源。</p>
+                    <details id="hardwareTeachPanel" open>
+                        <summary>全手动示教录制</summary>
+                        <p class="hardware-note">扶住机械臂，手动移动五个关节和第六轴夹爪。结束时先放稳机械臂。</p>
+                        <label><input id="hardwareTeachSupported" type="checkbox"> 我已托住大臂</label>
+                        <div class="hardware-inline"><button id="hardwareTeachRelease" type="button" disabled>释放六轴扭矩</button><button id="hardwareTeachStart" type="button" disabled>释放扭矩并开始录制</button></div>
+                        <div class="hardware-inline"><button id="hardwareTeachFinish" type="button" disabled>结束并保存</button><button id="hardwareTeachRetry" type="button" disabled>重录本段</button><button id="hardwareTeachExit" type="button" disabled>退出示教模式</button></div>
+                        <p id="hardwareTeachStatus" role="status">连接机械臂后可录制。</p>
+                        <p id="hardwareTeachTorque" class="hardware-note">等待六轴扭矩反馈。</p>
+                        <div id="hardwareTeachPreviews" hidden>
+                            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+                                <div><p class="hardware-note">固定视角 · 2K USB Camera</p><img id="hardwareTeachPreview" alt="录制中的固定相机画面" style="width:100%;aspect-ratio:4/3;object-fit:contain;background:#151a21"></div>
+                                <div><p class="hardware-note">腕部视角 · icSpring</p><img id="hardwareTeachWristPreview" alt="录制中的腕部相机画面" style="width:100%;aspect-ratio:4/3;object-fit:contain;background:#151a21"></div>
+                            </div>
+                        </div>
+                        <p class="hardware-note">退出示教前请放稳机械臂并移开双手。下一次运行时舵机会重新开启扭矩。</p>
+                        <button id="hardwareTeachReplay" type="button" disabled>回放上次示教</button>
+                        <p id="hardwareTeachReplaySource" class="hardware-note"></p>
+                        <p class="hardware-note">回放会驱动实机。放稳机械臂、移开双手并清空通往起点的路线，再开始回放。</p>
+                        <p id="hardwareTeachReplayStatus" role="status"></p>
+                    </details>
                 </section>
 
             </div>

@@ -7,7 +7,10 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { HardwareController } from './hardwareController.js';
 import { createKinematicsService } from './kinematicsService.js';
 
-const motionOps = ['run', 'run_xyz', 'standby'];
+const motionOps = ['run', 'run_xyz', 'standby', 'teach_replay'];
+const teachingOps = ['teach_release', 'teach_start', 'teach_finish', 'teach_retry', 'teach_exit'];
+const localHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
+
 
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 export function createServoWorker() {
@@ -45,7 +48,7 @@ export function serializeServoIo(raw) {
   let tail = Promise.resolve();
   return { call(op,args) { const work = tail.then(() => raw.call(op,args)); tail = work.catch(() => {}); return work; }, close() { void tail.finally(() => raw.close()); } };
 }
-export function attachHardwareServer(http, { ioFactory = createServoWorker, kinematicsFactory = createKinematicsService, pollMs = 50 } = {}) {
+export function attachHardwareServer(http, { ioFactory = createServoWorker, kinematicsFactory = createKinematicsService, recordingFactory, replayLoader, pollMs = 50 } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   let io; let kinematics; let controller; let stopTask = null; let owner = null; let busy = false; let heartbeat = 0; let closed = false;
   const queue = [];
@@ -65,13 +68,19 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     const job = queue.shift(); const { socket, message } = job; busy = true;
     try {
       if (socket.readyState !== WebSocket.OPEN) throw new Error('操作页面已断开');
+      if (controller?.replay?.active && message.op !== 'disconnect') throw new Error('请先停止示教回放');
       if (message.op === 'connect') {
-        if (!io) { io = serializeServoIo(ioFactory()); kinematics = kinematicsFactory(); controller = new HardwareController(io, () => Date.now(), kinematics); }
+        if (controller?.teaching && owner !== socket) throw new Error('示教期间请使用原控制页面');
+        if (!io) { io = serializeServoIo(ioFactory()); kinematics = kinematicsFactory(); controller = new HardwareController(io, () => Date.now(), kinematics, recordingFactory, replayLoader); }
         owner = socket; heartbeat = Date.now();
       } else if (!controller?.connected) throw new Error('请先连接机械臂');
+      if (controller.teaching && message.op !== 'teach_replay' && motionOps.includes(message.op)) throw new Error('请先退出示教模式');
       if ([...motionOps,'stop'].includes(message.op)) { owner = socket; heartbeat = Date.now(); }
       let data;
-      if (message.op !== 'connect' || !controller.connected) data = await controller[message.op](message.args || {});
+      if (message.op === 'teach_replay') {
+        data = await controller.teach_replay(() => !closed && owner === socket &&
+          socket.readyState === WebSocket.OPEN && Date.now() - heartbeat <= 3000);
+      } else if (message.op !== 'connect' || !controller.connected) data = await controller[message.op](message.args || {});
       if (message.op === 'disconnect') owner = null;
       result(job, true, null, data);
     } catch (error) {
@@ -82,7 +91,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
   const upgrade = (request, socket, head) => {
     if (new URL(request.url, 'http://localhost').pathname !== '/hardware-ws') return;
     const host = request.headers.host;
-    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host || '') || request.headers.origin !== `http://${host}`) {
+    if (!localHost.test(host || '') || request.headers.origin !== `http://${host}`) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return;
     }
     wss.handleUpgrade(request, socket, head, client => wss.emit('connection', client));
@@ -95,16 +104,20 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       try {
         message = JSON.parse(raw.toString());
         if (message.op === 'heartbeat') { if (owner === socket) heartbeat = Date.now(); return; }
-        if (!['connect', 'disconnect', ...motionOps, 'stop'].includes(message.op)) throw new Error('不支持的操作');
+        if (!['connect', 'disconnect', ...motionOps, ...teachingOps, 'stop'].includes(message.op)) throw new Error('不支持的操作');
         if (message.op !== 'connect' && !controller?.connected) throw new Error('请先连接机械臂');
+        if ((teachingOps.includes(message.op) || message.op === 'teach_replay') && owner !== socket) throw new Error('请在连接机械臂的页面操作示教');
+        if (controller?.replay?.active && !['stop','disconnect'].includes(message.op)) throw new Error('请先停止示教回放');
+        if (controller?.teaching && message.op !== 'teach_replay' && motionOps.includes(message.op)) throw new Error('请先退出示教模式');
         if (motionOps.includes(message.op)) controller.assertNoDeviceFaults();
         const job = { socket, message };
         if (message.op === 'stop') {
           controller.cancelPlans();
           for (let i = queue.length-1; i>=0; i--) {
-            if (motionOps.includes(queue[i].message.op)) result(queue.splice(i,1)[0],false,'运行已被停止取消',null,true);
+            if (motionOps.includes(queue[i].message.op) || ['teach_start','teach_release'].includes(queue[i].message.op)) result(queue.splice(i,1)[0],false,'运行已被停止取消',null,true);
           }
-          owner = socket; heartbeat = Date.now();
+          if (!controller.teaching) owner = socket;
+          heartbeat = Date.now();
           // IK runs outside the serial lane: Stop need not wait for it to finish.
           if (stopTask) { void stopTask.then(() => result(job,true), error => result(job,false,error.message)); return; }
           stopTask = controller.stop();
@@ -132,16 +145,40 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     busy = true;
     try {
       if (owner && (owner.readyState !== WebSocket.OPEN || Date.now() - heartbeat > 3000)) {
-        await controller.stop(); await controller.disconnect(); owner = null;
-      } else await controller.poll();
+        if (!controller.teaching) await controller.stop();
+        await controller.disconnect(); owner = null;
+      } else if (!controller.replay?.active) await controller.poll();
     } catch (error) { controller.error = error.message; }
     finally { busy = false; broadcast(); void pump(); }
   }, pollMs);
   const close = () => {
     closed = true; clearInterval(timer); http.off('upgrade', upgrade);
     for (const client of wss.clients) client.terminate();
-    controller?.cancelPlans(); io?.close(); kinematics?.close(); wss.close();
+    if (controller?.recording) void controller.finishTeaching('控制服务关闭').catch(console.error);
+    if (controller?.replay?.active && !stopTask) stopTask = controller.stop();
+    controller?.cancelPlans();
+    if (stopTask) void stopTask.finally(() => io?.close()).catch(() => {});
+    else io?.close();
+    kinematics?.close(); wss.close();
+
   };
   http.once('close', close);
-  return { close };
+  function teachingPreview(request, response) {
+    response.setHeader('Cache-Control','no-store');
+    response.setHeader('Cross-Origin-Resource-Policy','same-origin');
+    if (request.method !== 'GET' || !localHost.test(request.headers.host || '') ||
+        ['cross-site','same-site'].includes(request.headers['sec-fetch-site'])) {
+      response.writeHead(403).end();
+      return;
+    }
+    try {
+      const params = new URL(request.url, 'http://localhost').searchParams;
+      const view = params.get('view') ?? 'front';
+      if (view !== 'front' && view !== 'wrist') { response.writeHead(404).end(); return; }
+      const jpeg = controller?.recording?.preview?.(view, params.get('frame'));
+      if (!jpeg) { response.writeHead(404).end(); return; }
+      response.writeHead(200, {'Content-Type':'image/jpeg','Content-Length':jpeg.length}).end(jpeg);
+    } catch { response.writeHead(503).end(); }
+  }
+  return { close, teachingPreview };
 }

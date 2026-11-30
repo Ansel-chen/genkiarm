@@ -3,6 +3,7 @@ import policy from './hardwarePolicy.json' with { type: 'json' };
 // This is an application limit for this assembly, not the servo's native travel.
 export const JOINT_LIMITS = Object.freeze(policy.jointLimits.map(pair => Object.freeze(pair)));
 export const DIRECTIONS = Object.freeze(policy.directions);
+export const ZERO_OFFSETS_DEG = Object.freeze(policy.zeroOffsetsDeg);
 export const STANDBY_ANGLES = Object.freeze(policy.standbyAngles);
 export function assertTargetAngle(angle, index) {
   if (typeof angle !== 'number' || !Number.isFinite(angle)) throw new Error('请输入有效角度');
