@@ -6,6 +6,7 @@ const REPLAY_MAX_SPEED_DEG_S = 20;
 const REPLAY_MAX_SAMPLE_GAP_MS = 250;
 const REPLAY_SETTLE_TIMEOUT_MS = 1500;
 const REPLAY_MAX_LIMIT_ADJUSTMENT_DEG = 0.75;
+const REPLAY_REACHED_TOLERANCE_DEG = 0.8;
 export const DEFAULT_DIRECTIONS = DIRECTIONS;
 export const JOINT_NAMES = ['底座旋转', '大臂抬升', '小臂弯曲', '手腕俯仰', '手腕旋转', '夹爪开合'];
 export function rawAngle(raw, direction = 1, zeroOffsetDeg = 0) {
@@ -263,9 +264,15 @@ export class HardwareController {
         while (true) {
           this.checkReplay(epoch, canContinue);
           const elapsed = performance.now() - started;
-          const reached = this.samples.every(sample => Math.abs(sample.position - positions[sample.id - 1]) <= 3);
-          if (reached && elapsed >= duration) break;
-          if (elapsed >= duration + REPLAY_SETTLE_TIMEOUT_MS) throw new Error('舵机未到达本步目标，回放已停止');
+          const lagging = this.samples.map(sample => ({
+            id:sample.id,
+            errorDeg:Math.abs(sample.position - positions[sample.id - 1]) / COUNTS_PER_DEGREE,
+          })).filter(sample => sample.errorDeg > REPLAY_REACHED_TOLERANCE_DEG);
+          if (!lagging.length && elapsed >= duration) break;
+          if (elapsed >= duration + REPLAY_SETTLE_TIMEOUT_MS) {
+            const details = lagging.map(sample => `${sample.id}号差 ${sample.errorDeg.toFixed(2)}°`).join('、');
+            throw new Error(`${replay.name} 第 ${index + 1} 帧跟随超时，回放已停止。${details}`);
+          }
           await delay(elapsed < duration ? Math.min(50, duration - elapsed) : 50);
           this.checkReplay(epoch, canContinue);
           await this.poll({calculatePosition:false});
@@ -278,6 +285,7 @@ export class HardwareController {
         try { await this.holdPosition(); }
         catch (stopError) { message = [message, stopError.message].filter(Boolean).join('，'); }
       }
+      if (message) console.warn(`[示教回放] ${replay.name} 第 ${replay.step} 帧 · ${message}`);
       Object.assign(replay, {active:false, phase:'stopped', error:message});
     }
   }

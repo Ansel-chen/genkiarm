@@ -9,7 +9,7 @@ async function fixture(t,{blockSecondRead=false,kinematicsFactory,recordingFacto
  const http=createServer();const calls=[];let reads=0;let transactions=0;let maxConcurrent=0;
  const samples=Array.from({length:6},(_,i)=>({id:i+1,position:2048,voltage:6.9,status:0,torque:0}));
  let release;const gate=new Promise(r=>release=r);let started;const readStarted=new Promise(r=>started=r);
- const bridge=attachHardwareServer(http,{pollMs:10,kinematicsFactory,recordingFactory,replayLoader,ioFactory:()=>({close(){},async call(op,args){calls.push({op,args});transactions++;maxConcurrent=Math.max(maxConcurrent,transactions);try{if(op==='read'){if(++reads===2&&blockSecondRead){started();await gate;}return structuredClone(samples);}if(op==='run'&&followRun)samples.forEach((sample,i)=>{sample.position=args.positions[i];sample.torque=1;});return true;}finally{transactions--;}}})});
+ const bridge=attachHardwareServer(http,{pollMs:10,kinematicsFactory,recordingFactory,replayLoader,ioFactory:()=>({close(){},async call(op,args){calls.push({op,args});transactions++;maxConcurrent=Math.max(maxConcurrent,transactions);try{if(op==='read'){if(++reads===2&&blockSecondRead){started();await gate;}return structuredClone(samples);}if(op==='run'&&followRun)samples.forEach((sample,i)=>{sample.position=args.positions[i]+(typeof followRun==='function'?followRun(i):0);sample.torque=1;});return true;}finally{transactions--;}}})});
  http.on('request',bridge.teachingPreview);
  await new Promise(r=>http.listen(0,'127.0.0.1',r));const host=`127.0.0.1:${http.address().port}`;
  t.after(async()=>{release();bridge.close();await new Promise(r=>http.close(r));});
@@ -92,7 +92,7 @@ test('one-click teaching replay sends recorded six-axis targets in order and rep
  const poses=[[0,0,-100.9,0,5,0],[.2,0,-101,0,5,.2],[.1,0,-100.8,0,5,0]];
  const recorded=structuredClone(poses);
  recorded[1][2]=-101.5;
- const f=await fixture(t,{followRun:true,replayLoader:()=>({name:'episode-test',rows:recorded.map((angle_deg,i)=>({angle_deg,timestamp_ms:1000+50*i}))})});
+ const f=await fixture(t,{followRun:i=>i===1?8:i===3?-7:0,replayLoader:()=>({name:'episode-test',rows:recorded.map((angle_deg,i)=>({angle_deg,timestamp_ms:1000+50*i}))})});
  targetPositions(poses[0]).forEach((position,i)=>{f.samples[i].position=position;});
  const a=await f.client();
  const call=async(id,op)=>{a.ws.send(JSON.stringify({id,op}));return a.result(id);};

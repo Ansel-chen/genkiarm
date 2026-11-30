@@ -302,7 +302,7 @@ A browser-based application for running simulations and controlling Bambot and S
 - 默认 Python 为 `~/anaconda3/envs/arm-servo/bin/python`，不存在时使用 `python3`。需要 pyserial。
 - 运动学服务单独使用带NumPy的 `python3`，可通过 `KINEMATICS_PYTHON` 指定；串口Python环境不要求安装NumPy。
 - 默认 SDK 为课程根目录 `SDK/ftservo-wiki/sdk/FTServo_Python`，串口为唯一的 `/dev/serial/by-id/*USB_Single_Serial*`，波特率1Mbps。
-- 可通过 `GENKI_SERVO_PYTHON`、`GENKI_SERVO_SDK`、`GENKI_SERVO_PORT` 覆盖路径。服务使用 `sg dialout` 继承用户已有权限，不执行 sudo。
+- 可通过 `GENKI_SERVO_PYTHON`、`GENKI_SERVO_SDK`、`GENKI_SERVO_PORT` 覆盖路径。已有设备读写权限时直接启动串口进程，需要继承用户已有的 dialout 权限时才使用 `sg dialout`。
 - 连接时核对型号777、各ID、`hardware_calibration/servo1_calibration_status.json`至6号记录中的零位偏移；不修改EEPROM、编号或标定。
 - 只接受 localhost / 127.0.0.1 的同源页面。本地多个标签页共享同一个串口服务，都可点击运行和停止；不会因预览页占用而禁用用户页面。串口事务统一排队，停止优先并取消尚未发送的运行。
 - 持续读取目标20Hz，网页显示实际频率及异常次数。校验失败的读取最多重试一次；不自动重发不确定的运动写入。
@@ -367,6 +367,8 @@ python3 -B -m unittest discover -s tests -p test_fixed_tip_motion.py
 点「结束并保存」后，可用「回放上次示教」驱动实机重做最近完整保存的一段。放稳机械臂、移开双手，并确认当前位置到起始姿态之间有空间。回放会退出示教模式，先移动到第一帧，再按顺序执行六轴角度。关节速度上限为 20°/s，动作过快时会延长对应段落。按钮在运行时切换为「停止回放」，也可以点击「停止并保持」。要检验能否抓起物体，请将胶带和盖子放回示教时的位置。
 
 全手动录制时，实测关节角可能略过软件限位。回放遇到超限不超过 0.75° 的角度，将该轴目标修正到原有限位内，并在页面显示修正帧数和最大偏差。超出此容差时，页面提示片段、帧号、关节和偏差，整段在发送目标前拒绝。修正仅用于当次回放。
+
+回放每帧到位的判定容差为 0.8°。跟随超时时，页面和本地服务日志会显示片段、帧号以及偏差超过容差的关节。
 
 每次录制保存到 `teaching_recordings/episode-*/`。`frames/front/` 和 `frames/wrist/` 里同编号的 JPG 为一对，两台相机各自的时间戳保存在 `camera.jsonl`。一对图像的采集时间差最多 50 ms。关节角度和原始编码器位置保存在 `joints.jsonl`。断线或出错会标记为中断并保留原始文件。完整示教可用 `python/export_teaching_lerobot.py` 导出为本地 LeRobot 数据集，图像字段为 `observation.images.front` 和 `observation.images.wrist`，同步后的下一帧实测角度为动作目标。旧单相机录制可按原方式单独导出。
 

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -13,16 +13,31 @@ const localHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+function canOpenServoPortDirectly() {
+  const directory = '/dev/serial/by-id';
+  const configured = process.env.GENKI_SERVO_PORT;
+  const paths = configured ? [configured] : existsSync(directory)
+    ? readdirSync(directory).filter(name => name.includes('USB_Single_Serial')).map(name => `${directory}/${name}`) : [];
+  // Let the worker report absent or ambiguous devices itself.
+  if (paths.length !== 1 || !existsSync(paths[0])) return true;
+  try {
+    accessSync(paths[0], constants.R_OK | constants.W_OK);
+    return true;
+  } catch { return false; }
+}
 export function createServoWorker() {
   const bundled = `${homedir()}/anaconda3/envs/arm-servo/bin/python`;
   const python = process.env.GENKI_SERVO_PYTHON || (existsSync(bundled) ? bundled : 'python3');
   const script = fileURLToPath(new URL('./python/servo_worker.py', import.meta.url));
-  const child = spawn('sg', ['dialout', '-c', `${quote(python)} -B -u ${quote(script)}`], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const direct = canOpenServoPortDirectly();
+  const child = spawn(direct ? python : 'sg', direct ? ['-B', '-u', script] :
+    ['dialout', '-c', `${quote(python)} -B -u ${quote(script)}`], { stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map(); let sequence = 0; let stderr = ''; let dead = null;
   child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-3000); });
   const fail = error => { dead = error; for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(error); } pending.clear(); };
   child.on('error', fail);
-  child.on('exit', () => fail(new Error(`串口服务已退出：${stderr || '检查Python环境、dialout权限和官方SDK路径'}`)));
+  child.stdin.on('error', error => fail(new Error(`串口服务管道异常：${stderr.trim() || error.message}`)));
+  child.on('close', () => fail(new Error(`串口服务已退出：${stderr.trim() || '检查 Python 环境、串口权限和官方 SDK 路径'}`)));
   createInterface({ input: child.stdout }).on('line', line => {
     let value; try { value = JSON.parse(line); } catch { return; }
     const request = pending.get(value.id); if (!request) return;
@@ -84,7 +99,12 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       if (message.op === 'disconnect') owner = null;
       result(job, true, null, data);
     } catch (error) {
-      if (message.op === 'connect' && !controller?.connected) owner = null;
+      if (message.op === 'connect' && !controller?.connected) {
+        owner = null;
+        io?.close();
+        kinematics?.close();
+        io = kinematics = controller = null;
+      }
       result(job, false, error.message, null, error.cancelled === true);
     } finally { busy = false; broadcast(); void pump(); }
   }
