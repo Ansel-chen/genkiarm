@@ -89,8 +89,11 @@ test('Stop cancels queued standby and prevents a later return motion',async t=>{
 });
 
 test('one-click teaching replay sends recorded six-axis targets in order and reports completion', {timeout:3000}, async t=>{
- const poses=[[0,0,0,0,5,0],[.2,0,0,0,5,.2],[.1,0,0,0,5,0]];
- const f=await fixture(t,{followRun:true,replayLoader:()=>({name:'episode-test',rows:poses.map((angle_deg,i)=>({angle_deg,timestamp_ms:1000+50*i}))})});
+ const poses=[[0,0,-100.9,0,5,0],[.2,0,-101,0,5,.2],[.1,0,-100.8,0,5,0]];
+ const recorded=structuredClone(poses);
+ recorded[1][2]=-101.5;
+ const f=await fixture(t,{followRun:true,replayLoader:()=>({name:'episode-test',rows:recorded.map((angle_deg,i)=>({angle_deg,timestamp_ms:1000+50*i}))})});
+ targetPositions(poses[0]).forEach((position,i)=>{f.samples[i].position=position;});
  const a=await f.client();
  const call=async(id,op)=>{a.ws.send(JSON.stringify({id,op}));return a.result(id);};
  assert.equal((await call(1,'connect')).ok,true);
@@ -98,6 +101,8 @@ test('one-click teaching replay sends recorded six-axis targets in order and rep
  const start=await call(3,'teach_replay');
  assert.equal(start.data.teaching,false);
  assert.equal(start.data.teachReplay.active,true);
+ assert.equal(start.data.teachReplay.adjustedFrames,1);
+ assert.equal(start.data.teachReplay.maxLimitAdjustmentDeg,.5);
  let state;
  do { state=await a.next(); } while(state.teachReplay?.phase!=='done');
  const runs=f.calls.filter(call=>call.op==='run');
@@ -112,8 +117,8 @@ test('replay validates every target before motion, and Stop cancels the remainin
  const a=await f.client();
  const call=async(id,op)=>{a.ws.send(JSON.stringify({id,op}));return a.result(id);};
  await call(1,'connect');
- rows[1].angle_deg[0]=100;
- assert.match((await call(2,'teach_replay')).error,/第 2 帧.*限位/);
+ rows[1].angle_deg[0]=95.8;
+ assert.match((await call(2,'teach_replay')).error,/第 2 帧.*限位.*0\.800°/);
  assert.ok(!f.calls.some(call=>call.op==='run'));
  rows[1].angle_deg[0]=8;
  assert.equal((await call(3,'teach_replay')).data.teachReplay.active,true);

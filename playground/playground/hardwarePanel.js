@@ -89,10 +89,13 @@ export function setupHardwarePanel() {
     replayButton.textContent = replayActive ? '停止回放' : '回放上次示教';
     replayButton.disabled = !connected || !state.owned ||
       (!replayActive && (!canTeach || !!blocked || !!state.stopWarning));
-    el('hardwareTeachReplayStatus').textContent = replay?.phase === 'approach' ? `正在回到起始姿态 · ${replay.name}` :
+    const replayStatus = replay?.phase === 'approach' ? `正在回到起始姿态 · ${replay.name}` :
       replay?.phase === 'playing' ? `回放 ${replay.name} · ${replay.step} / ${replay.total} 帧` :
       replay?.phase === 'done' ? `已回放 ${replay.name}` :
       replay?.phase === 'stopped' ? (replay.error || '回放已停止') : '';
+    const replayAdjustment = replay?.adjustedFrames
+      ? ` · ${replay.adjustedFrames} 帧按限位修正，最大 ${replay.maxLimitAdjustmentDeg.toFixed(2)}°` : '';
+    el('hardwareTeachReplayStatus').textContent = replayStatus + replayAdjustment;
     el('hardwareTeachReplaySource').textContent = connected && state.latestTeachingName ? `最近保存 ${state.latestTeachingName}` : '';
     const teachingResult = state.teachResult;
     el('hardwareTeachStatus').textContent = teachBusy ? '正在处理示教操作…' : teachingError ||

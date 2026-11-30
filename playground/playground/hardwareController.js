@@ -5,6 +5,7 @@ export const COUNTS_PER_DEGREE = 4096 / 360;
 const REPLAY_MAX_SPEED_DEG_S = 20;
 const REPLAY_MAX_SAMPLE_GAP_MS = 250;
 const REPLAY_SETTLE_TIMEOUT_MS = 1500;
+const REPLAY_MAX_LIMIT_ADJUSTMENT_DEG = 0.75;
 export const DEFAULT_DIRECTIONS = DIRECTIONS;
 export const JOINT_NAMES = ['底座旋转', '大臂抬升', '小臂弯曲', '手腕俯仰', '手腕旋转', '夹爪开合'];
 export function rawAngle(raw, direction = 1, zeroOffsetDeg = 0) {
@@ -191,12 +192,36 @@ export class HardwareController {
     const {name, rows} = this.replayLoader();
     this.latestTeachingName = name;
     if (rows.length < 2) throw new Error(`${name} 的关节记录不完整`);
+    let adjustedFrames = 0;
+    let maxLimitAdjustmentDeg = 0;
     const steps = rows.map((row, i) => {
       const interval = i ? row.timestamp_ms - rows[i - 1].timestamp_ms : 0;
       if (!Number.isFinite(row.timestamp_ms) || (i && (interval <= 0 || interval > REPLAY_MAX_SAMPLE_GAP_MS))) {
         throw new Error(`${name} 第 ${i + 1} 帧的时间戳不连续，未开始回放`);
       }
-      try { return {positions:targetPositions(row.angle_deg), interval}; }
+      try {
+        const recorded = row.angle_deg;
+        if (!Array.isArray(recorded) || recorded.length !== JOINT_LIMITS.length) {
+          throw new Error('缺少完整的六轴示教角度');
+        }
+        let frameAdjustmentDeg = 0;
+        const angles = recorded.map((angle, axis) => {
+          if (!Number.isFinite(angle)) throw new Error(`${axis + 1}号录制角度无效`);
+          const [min, max] = JOINT_LIMITS[axis];
+          const bounded = Math.max(min, Math.min(max, angle));
+          const adjustment = Math.abs(bounded - angle);
+          if (adjustment > REPLAY_MAX_LIMIT_ADJUSTMENT_DEG) {
+            throw new Error(`${axis + 1}号录制值 ${angle.toFixed(3)}° 超出软件限位 ${min}°～${max}° 达 ${adjustment.toFixed(3)}°，请在限位内重新示教`);
+          }
+          frameAdjustmentDeg = Math.max(frameAdjustmentDeg, adjustment);
+          return bounded;
+        });
+        if (frameAdjustmentDeg > 0) {
+          adjustedFrames++;
+          maxLimitAdjustmentDeg = Math.max(maxLimitAdjustmentDeg, frameAdjustmentDeg);
+        }
+        return {positions:targetPositions(angles), interval};
+      }
       catch (error) { throw new Error(`${name} 第 ${i + 1} 帧：${error.message}`); }
     });
     const epoch = ++this.epoch;
@@ -206,8 +231,10 @@ export class HardwareController {
       await this.teach_exit();
       this.checkReplay(epoch, canContinue);
     }
+    this.gamepadTarget = null;
     this.cartesianTarget = null;
-    const replay = {name, active:true, phase:'approach', step:0, total:steps.length, error:''};
+    const replay = {name, active:true, phase:'approach', step:0, total:steps.length, error:'',
+      adjustedFrames, maxLimitAdjustmentDeg};
     this.replay = replay;
     void this.followTeachingReplay(steps, epoch, canContinue, replay);
     return this.snapshot();
