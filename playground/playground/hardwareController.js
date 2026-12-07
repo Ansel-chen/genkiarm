@@ -1,12 +1,5 @@
-import { DIRECTIONS, ZERO_OFFSETS_DEG, JOINT_LIMITS, STANDBY_ANGLES, assertTargetAngle, deviceFaults } from './hardwarePolicy.js';
-import { setTimeout as delay } from 'node:timers/promises';
-import { loadLatestTeachingReplay, startTeachingRecorder } from './teachingRecorder.js';
+import { DIRECTIONS, ZERO_OFFSETS_DEG, JOINT_LIMITS, STANDBY_ANGLES, GAMEPAD_MIN_SPEED, GAMEPAD_MAX_SPEED, assertTargetAngle, deviceFaults } from './hardwarePolicy.js';
 export const COUNTS_PER_DEGREE = 4096 / 360;
-const REPLAY_MAX_SPEED_DEG_S = 20;
-const REPLAY_MAX_SAMPLE_GAP_MS = 250;
-const REPLAY_SETTLE_TIMEOUT_MS = 1500;
-const REPLAY_MAX_LIMIT_ADJUSTMENT_DEG = 0.75;
-const REPLAY_REACHED_TOLERANCE_DEG = 0.8;
 export const DEFAULT_DIRECTIONS = DIRECTIONS;
 export const JOINT_NAMES = ['底座旋转', '大臂抬升', '小臂弯曲', '手腕俯仰', '手腕旋转', '夹爪开合'];
 export function rawAngle(raw, direction = 1, zeroOffsetDeg = 0) {
@@ -19,6 +12,10 @@ export function angleRaw(angle, direction, zeroOffsetDeg = 0) {
   const raw = Math.round(2048 + (angle + zeroOffsetDeg) * COUNTS_PER_DEGREE * direction);
   if (raw < 0 || raw > 4095) throw new Error('目标角度超出舵机编码器可表示范围');
   return raw;
+}
+function outsideLimit(angle, i) {
+  const [min,max] = JOINT_LIMITS[i];
+  return angle < min || angle > max;
 }
 function targetPosition(angle, i) {
   assertTargetAngle(angle, i);
@@ -36,49 +33,39 @@ export function targetPositions(angles) {
 }
 
 export class HardwareController {
-  constructor(io, now = () => Date.now(), kinematics = null, recordingFactory = startTeachingRecorder,
-              replayLoader = loadLatestTeachingReplay) {
+  constructor(io, now = () => Date.now(), kinematics = null) {
     this.io = io; this.now = now; this.kinematics = kinematics;
     this.epoch = 0; this.planning = false; this.xyz = null; this.kinematicsError = null; this.readSequence = 0; this.appliedRead = 0; this.cartesianTarget = null; this.connected = false; this.running = false;
     this.samples = []; this.targets = null; this.updatedAt = 0; this.error = null;
     this.readDurationMs = 0; this.sampleIntervalMs = 0; this.readErrorCount = 0; this.lastReadFault = null;
     this.deviceFaults = []; this.faultGeneration = 0; this.faultKey = ''; this.stopWarning = null; this.hasIssuedMotion = false;
-    this.recordingFactory = recordingFactory;
-    this.teaching = false;
-    this.recording = null;
-    this.teachCount = 0;
-    this.teachResult = null;
-    this.replayLoader = replayLoader;
-    this.replay = null;
-    this.latestTeachingName = null;
+    this.pid = null; this.pidUpdatedAt = 0;
   }
   snapshot() {
     return { connected: this.connected, running: this.running, planning: this.planning, targets: this.targets,
       xyz_mm: this.xyz, kinematicsError: this.kinematicsError, cartesianTarget: this.cartesianTarget,
       updatedAt: this.updatedAt, error: this.error, deviceFaults: this.deviceFaults, faultGeneration: this.faultGeneration, stopWarning: this.stopWarning,
-      teaching: this.teaching, teachingRecording: !!this.recording, teachCount: this.teachCount, teachResult: this.teachResult,
-      teachReplay: this.replay && {...this.replay},
-      latestTeachingName: this.latestTeachingName,
-      teachFrames: this.recording?.frames ?? null,
+      pid: this.pid, pidUpdatedAt: this.pidUpdatedAt,
       readErrorCount: this.readErrorCount, lastReadFault: this.lastReadFault,
       readDurationMs: this.readDurationMs, sampleHz: this.updatedAt && this.now()-this.updatedAt <= 1000 && this.sampleIntervalMs > 0 ? 1000 / this.sampleIntervalMs : null,
       samples: this.samples.map(s => ({ ...s, angle: jointAngle(s.position, s.id - 1) })) };
   }
   async connect() {
     if (this.connected) throw new Error('已经连接');
-    await this.io.call('connect'); this.connected = true; this.readErrorCount = 0; this.lastReadFault = null;
+    const result = await this.io.call('connect'); this.connected = true; this.readErrorCount = 0; this.lastReadFault = null;
+    if (result?.pid) this.storePid(result.pid);
     try { await this.poll(); }
     catch (error) { await this.io.call('disconnect').catch(() => {}); this.connected = false; throw error; }
-    try { this.latestTeachingName = this.replayLoader().name; }
-    catch { this.latestTeachingName = null; }
     return this.snapshot();
   }
-  async poll({ calculatePosition = true } = {}) {
+  async poll({ calculatePosition = true, feedback = null } = {}) {
     if (!this.connected) return this.snapshot();
     try {
       const readVersion = ++this.readSequence;
-      const started = performance.now(); const data = await this.io.call('read');
-      this.readDurationMs = performance.now() - started;
+      const started = performance.now();
+      const data = feedback ? feedback.samples : await this.io.call('read');
+      const receivedAt = feedback ? feedback.updatedAt : this.now();
+      this.readDurationMs = feedback ? feedback.durationMs : performance.now() - started;
       if (!Array.isArray(data) || data.length !== 6 || new Set(data.map(x => x.id)).size !== 6) throw new Error('六个舵机反馈不完整');
       data.sort((a,b) => a.id-b.id);
       for (const s of data) {
@@ -88,23 +75,17 @@ export class HardwareController {
       }
       if (readVersion < this.appliedRead) return this.snapshot();
       this.appliedRead = readVersion;
-      const receivedAt = this.now(); const interval = receivedAt - this.updatedAt;
+      const interval = receivedAt - this.updatedAt;
       if (this.updatedAt && interval > 0) this.sampleIntervalMs = this.sampleIntervalMs ? .8 * this.sampleIntervalMs + .2 * interval : interval;
       this.samples = data; this.updatedAt = receivedAt; this.error = null; this.xyz = null;
       this.deviceFaults = deviceFaults(data);
       const faultKey = this.deviceFaults.map(f => `${f.id}:${f.code}`).join(',');
       const newFault = faultKey && faultKey !== this.faultKey;
       this.faultKey = faultKey;
-      if (this.recording) {
-        try {
-          if (faultKey || data.some(s => s.torque !== 0)) throw new Error('检测到舵机报警或扭矩重新开启');
-          this.teachCount = this.recording.add(receivedAt, data, data.map(s => jointAngle(s.position, s.id-1)));
-        } catch (error) { await this.finishTeaching(error.message); }
-      }
       if (newFault) {
         this.faultGeneration++; this.cancelPlans();
         // Monitoring on Connect stays read-only. Cancel motion we issued, once per alarm episode.
-        if (this.hasIssuedMotion && !this.teaching) {
+        if (this.hasIssuedMotion) {
           try { await this.holdPosition(); } catch { /* Keep fresh telemetry and the unconfirmed-stop warning. */ }
         }
       }
@@ -119,176 +100,49 @@ export class HardwareController {
       }
       return this.snapshot();
     } catch (error) {
-      if (this.recording) await this.finishTeaching(error.message);
       this.readErrorCount++; this.lastReadFault = { at: this.now(), error: error.message }; this.error = error.message;
       // Preserve motion/target state: a transient read fault must never disable Stop.
       throw error;
     }
   }
-  cancelPlans() { this.epoch++; this.planning = false; }
+  cancelPlans() { this.epoch++; this.planning = false; this.gamepadTarget = null; }
   checkAction(epoch) {
     if (epoch !== this.epoch) { const error = new Error('目标已被停止或新的操作取消'); error.cancelled = true; throw error; }
   }
   assertNoDeviceFaults() {
     if (this.deviceFaults.length) throw new Error(this.deviceFaults.map(f => f.message).join('；') + '；未发送新目标');
   }
-  async releaseTeachingTorque(epoch) {
-    this.checkAction(epoch);
-    // Keep motion blocked even when only some axes could be released.
-    this.teaching = true;
-    await this.io.call('teach_release');
-    this.checkAction(epoch);
-    await this.poll({calculatePosition:false});
-    this.checkAction(epoch);
-    if (this.samples.length !== 6 || this.samples.some(s => s.torque !== 0)) {
-      throw new Error('六轴扭矩未全部读回为关闭，请查看各舵机状态。');
-    }
-    return this.snapshot();
+  storePid(data) {
+    if (!Array.isArray(data?.rows) || data.rows.length !== 6 || new Set(data.rows.map(row => row.id)).size !== 6) throw new Error('六个舵机的PID反馈不完整');
+    this.pid = data; this.pidUpdatedAt = this.now();
   }
-  async teach_release() {
-    if (this.running || this.planning || this.recording) throw new Error('请先停止动作或录制，再托住大臂释放扭矩。');
-    this.teachResult = null;
-    return this.releaseTeachingTorque(++this.epoch);
+  async pid_read() {
+    if (!this.connected) throw new Error('请先连接机械臂');
+    this.storePid(await this.io.call('pid_read')); return this.snapshot();
   }
-  async teach_start() {
-    if (this.running || this.planning) throw new Error('请先停止机械臂，再托住大臂开始示教');
-    if (this.recording) throw new Error('正在录制');
+  async changePid(op, values = {}) {
+    if (!this.connected) throw new Error('请先连接机械臂');
+    if (this.running || this.planning) throw new Error('请先点击停止，再修改或恢复PID');
+    if (op === 'pid_set' && (Object.keys(values).sort().join(',') !== 'D,I,P' || Object.values(values).some(v => !Number.isInteger(v) || v < 0 || v > 254))) throw new Error('P、I、D必须为0～254的整数');
     const epoch = ++this.epoch;
-    const recording = await this.recordingFactory();
-    try {
-      await this.releaseTeachingTorque(epoch);
-      this.teachCount = 0;
-      this.teachResult = null;
-      this.recording = recording;
-      return this.snapshot();
-    } catch (error) {
-      this.teachResult = await recording.finish(error.message);
+    if (op === 'pid_set') { await this.poll({ calculatePosition: false }); this.assertNoDeviceFaults(); this.checkAction(epoch); }
+    let data;
+    // Changing gains also affects energized joints, even without a new position command.
+    this.hasIssuedMotion = true;
+    try { data = await this.io.call(op, values); }
+    catch (error) {
+      // A timed-out write may have taken effect; never display the old values as confirmed.
+      this.pid = { rows: [], baseline: this.pid?.baseline || [], errors: [error.message], verified: false };
+      try { await this.pid_read(); } catch { /* Keep values explicitly unknown. */ }
       throw error;
     }
-  }
-  async finishTeaching(reason = '', options) {
-    const recording = this.recording;
-    this.recording = null;
-    if (recording) {
-      this.teachResult = await recording.finish(reason, options);
-      if (!this.teachResult.discarded && !this.teachResult.error) this.latestTeachingName = this.teachResult.name;
-    }
+    this.storePid(data); this.checkAction(epoch);
+    if (!data.verified) throw new Error(`PID未全部确认：${(data.errors || []).join('；') || '请读取当前值或恢复连接时参数'}`);
+    try { await this.poll({ calculatePosition: false }); } catch { /* PID readback and motion telemetry have separate status. */ }
     return this.snapshot();
   }
-  async teach_finish() { return this.finishTeaching(); }
-  async teach_retry() {
-    if (!this.recording) throw new Error('没有正在录制的示教片段');
-    return this.finishTeaching('', {discarded:true});
-  }
-  async teach_exit() {
-    if (this.recording) throw new Error('请先结束录制');
-    await this.io.call('teach_exit');
-    this.teaching = false;
-    return this.snapshot();
-  }
-  async teach_replay(canContinue) {
-    if (!this.connected || this.recording || this.replay?.active || this.running || this.planning || this.stopWarning) {
-      throw new Error('请结束录制并等机械臂停稳，再回放示教');
-    }
-    const {name, rows} = this.replayLoader();
-    this.latestTeachingName = name;
-    if (rows.length < 2) throw new Error(`${name} 的关节记录不完整`);
-    let adjustedFrames = 0;
-    let maxLimitAdjustmentDeg = 0;
-    const steps = rows.map((row, i) => {
-      const interval = i ? row.timestamp_ms - rows[i - 1].timestamp_ms : 0;
-      if (!Number.isFinite(row.timestamp_ms) || (i && (interval <= 0 || interval > REPLAY_MAX_SAMPLE_GAP_MS))) {
-        throw new Error(`${name} 第 ${i + 1} 帧的时间戳不连续，未开始回放`);
-      }
-      try {
-        const recorded = row.angle_deg;
-        if (!Array.isArray(recorded) || recorded.length !== JOINT_LIMITS.length) {
-          throw new Error('缺少完整的六轴示教角度');
-        }
-        let frameAdjustmentDeg = 0;
-        const angles = recorded.map((angle, axis) => {
-          if (!Number.isFinite(angle)) throw new Error(`${axis + 1}号录制角度无效`);
-          const [min, max] = JOINT_LIMITS[axis];
-          const bounded = Math.max(min, Math.min(max, angle));
-          const adjustment = Math.abs(bounded - angle);
-          if (adjustment > REPLAY_MAX_LIMIT_ADJUSTMENT_DEG) {
-            throw new Error(`${axis + 1}号录制值 ${angle.toFixed(3)}° 超出软件限位 ${min}°～${max}° 达 ${adjustment.toFixed(3)}°，请在限位内重新示教`);
-          }
-          frameAdjustmentDeg = Math.max(frameAdjustmentDeg, adjustment);
-          return bounded;
-        });
-        if (frameAdjustmentDeg > 0) {
-          adjustedFrames++;
-          maxLimitAdjustmentDeg = Math.max(maxLimitAdjustmentDeg, frameAdjustmentDeg);
-        }
-        return {positions:targetPositions(angles), interval};
-      }
-      catch (error) { throw new Error(`${name} 第 ${i + 1} 帧：${error.message}`); }
-    });
-    const epoch = ++this.epoch;
-    await this.poll({calculatePosition:false});
-    this.checkReplay(epoch, canContinue);
-    if (this.teaching) {
-      await this.teach_exit();
-      this.checkReplay(epoch, canContinue);
-    }
-    this.gamepadTarget = null;
-    this.cartesianTarget = null;
-    const replay = {name, active:true, phase:'approach', step:0, total:steps.length, error:'',
-      adjustedFrames, maxLimitAdjustmentDeg};
-    this.replay = replay;
-    void this.followTeachingReplay(steps, epoch, canContinue, replay);
-    return this.snapshot();
-  }
-  checkReplay(epoch, canContinue) {
-    this.checkAction(epoch);
-    if (!canContinue()) throw new Error('控制页面已断开，回放已停止');
-    this.assertNoDeviceFaults();
-  }
-  async followTeachingReplay(steps, epoch, canContinue, replay) {
-    let dispatched = false;
-    try {
-      for (const [index, {positions, interval}] of steps.entries()) {
-        this.checkReplay(epoch, canContinue);
-        Object.assign(replay, {phase:index ? 'playing' : 'approach', step:index + 1});
-        const distances = this.samples.map(sample =>
-          Math.abs(positions[sample.id - 1] - sample.position) / COUNTS_PER_DEGREE);
-        const duration = Math.max(interval, ...distances.map(distance => distance / REPLAY_MAX_SPEED_DEG_S * 1000));
-        const started = performance.now();
-        if (index === 0 || distances.some(distance => distance > 0)) {
-          const speeds = distances.map(distance => duration > 0
-            ? Math.min(REPLAY_MAX_SPEED_DEG_S, Math.max(.1, distance * 1000 / duration)) : .1);
-          dispatched = true;
-          await this.executePositions(positions, epoch, speeds);
-        }
-        while (true) {
-          this.checkReplay(epoch, canContinue);
-          const elapsed = performance.now() - started;
-          const lagging = this.samples.map(sample => ({
-            id:sample.id,
-            errorDeg:Math.abs(sample.position - positions[sample.id - 1]) / COUNTS_PER_DEGREE,
-          })).filter(sample => sample.errorDeg > REPLAY_REACHED_TOLERANCE_DEG);
-          if (!lagging.length && elapsed >= duration) break;
-          if (elapsed >= duration + REPLAY_SETTLE_TIMEOUT_MS) {
-            const details = lagging.map(sample => `${sample.id}号差 ${sample.errorDeg.toFixed(2)}°`).join('、');
-            throw new Error(`${replay.name} 第 ${index + 1} 帧跟随超时，回放已停止。${details}`);
-          }
-          await delay(elapsed < duration ? Math.min(50, duration - elapsed) : 50);
-          this.checkReplay(epoch, canContinue);
-          await this.poll({calculatePosition:false});
-        }
-      }
-      Object.assign(replay, {active:false, phase:'done'});
-    } catch (error) {
-      let message = this.deviceFaults.map(fault => fault.message).join('、') || (error.cancelled ? '' : error.message);
-      if (dispatched && this.connected && epoch === this.epoch) {
-        try { await this.holdPosition(); }
-        catch (stopError) { message = [message, stopError.message].filter(Boolean).join('，'); }
-      }
-      if (message) console.warn(`[示教回放] ${replay.name} 第 ${replay.step} 帧 · ${message}`);
-      Object.assign(replay, {active:false, phase:'stopped', error:message});
-    }
-  }
+  async pid_set(values) { return this.changePid('pid_set', values); }
+  async pid_restore() { return this.changePid('pid_restore'); }
   async executePositions(positions, epoch, speeds = Array(6).fill(20)) {
     this.checkAction(epoch); this.assertNoDeviceFaults(); this.targets = positions; this.hasIssuedMotion = true;
     try {
@@ -310,20 +164,35 @@ export class HardwareController {
     const positions = targetPositions(angles);
     if (typeof speed_deg_s !== 'number' || !Number.isFinite(speed_deg_s) || speed_deg_s <= 0 || speed_deg_s > 180) throw new Error('关节速度无效');
     if (!this.connected) throw new Error('请先连接机械臂');
+    this.gamepadTarget = null;
     const epoch = ++this.epoch; this.planning = false; this.cartesianTarget = null;
     await this.poll({ calculatePosition: false });
     this.assertNoDeviceFaults();
     return this.executePositions(positions, epoch, Array(6).fill(speed_deg_s));
   }
+  async runActTarget(angles) {
+    if(!Array.isArray(angles)||angles.length!==6||angles.some(value=>!Number.isFinite(value)))throw new Error('ACT返回的六轴目标有误');
+    if(!this.connected)throw new Error('请先连接机械臂');
+    if(!this.updatedAt||this.now()-this.updatedAt>500)throw new Error('ACT从臂反馈已过期');
+    this.assertNoDeviceFaults();
+    const epoch=++this.epoch;this.planning=false;this.targets=null;this.cartesianTarget=null;
+    const positions=targetPositions(angles);
+    await this.io.call('act_target',{angles,live:this.samples});
+    this.checkAction(epoch);
+    this.targets=positions;this.hasIssuedMotion=true;this.running=true;
+    return this.poll({calculatePosition:false});
+  }
   async standby({ speed_deg_s = 20 } = {}) {
     // Fixed joint target, independent of editable fields, XYZ and IK initial bounds.
     return this.run({ angles: [...STANDBY_ANGLES], speed_deg_s });
   }
-  async run_xyz({ target_xyz_mm: target, continuous = false, speed_mm_s = 20 }) {
+  async run_xyz({ target_xyz_mm: target, continuous = false, speed_mm_s = 20, joint_speed_cap_deg_s = 60 }) {
     if (!Array.isArray(target) || target.length !== 3 || target.some(v => typeof v !== 'number' || !Number.isFinite(v))) throw new Error('XYZ需要三个有限数字，单位mm');
     if (!this.connected) throw new Error('请先连接机械臂');
     if (!this.kinematics) throw new Error('运动学服务未启动');
     if (typeof speed_mm_s !== 'number' || !Number.isFinite(speed_mm_s) || speed_mm_s <= 0 || speed_mm_s > 500) throw new Error('末端速度无效');
+    if (typeof joint_speed_cap_deg_s !== 'number' || !Number.isFinite(joint_speed_cap_deg_s) || joint_speed_cap_deg_s <= 0 || joint_speed_cap_deg_s > 180) throw new Error('末端动作的关节速度上限无效');
+    this.gamepadTarget = null;
     const epoch = ++this.epoch; this.planning = true;
     try {
       await this.poll({ calculatePosition: false }); this.assertNoDeviceFaults(); this.checkAction(epoch);
@@ -336,7 +205,7 @@ export class HardwareController {
       this.checkAction(epoch);
       if (!solution.success) throw new Error(`逆解未达到目标，最好误差 ${Number(solution.error).toFixed(2)} mm，未发送运动指令`);
       const positions = targetPositions(solution.angles_deg);
-      const quantizedAngles = positions.map(jointAngle);
+      const quantizedAngles = positions.map((p,i) => jointAngle(p, i));
       const predicted = await this.kinematics.calculate(quantizedAngles, { hardware: true });
       this.checkAction(epoch);
       const error = Math.hypot(...target.map((v,i) => v-predicted.xyz_mm[i]));
@@ -344,10 +213,75 @@ export class HardwareController {
       this.cartesianTarget = [...target]; this.planning = false;
       const distance = Math.hypot(...target.map((v,i) => v-initialPosition.xyz_mm[i]));
       const deltas = quantizedAngles.map((q,i) => Math.abs(q-initial[i]));
-      const duration = Math.max(.02, distance/speed_mm_s, Math.max(...deltas)/60);
-      const speeds = deltas.map(delta => Math.max(.1, delta/duration));
+      const duration = Math.max(.02, distance/speed_mm_s, Math.max(...deltas)/joint_speed_cap_deg_s);
+      const speeds = deltas.map(delta => Math.min(joint_speed_cap_deg_s, Math.max(.1, delta/duration)));
       const state = await this.executePositions(positions, epoch, speeds);
       return { ...state, inverseResult: { predicted_xyz_mm: predicted.xyz_mm, error_mm: error, angles_deg: quantizedAngles } };
+    } finally { if (epoch === this.epoch) this.planning = false; }
+  }
+  async run_gamepad({ direction, gripper, speed_mm_s: speed }) {
+    if (!Array.isArray(direction) || direction.length !== 3 || !direction.every(Number.isFinite) ||
+        Math.hypot(...direction) > 1 + 1e-9 || ![-1,0,1].includes(gripper) ||
+        !Number.isFinite(speed) || speed < GAMEPAD_MIN_SPEED || speed > GAMEPAD_MAX_SPEED) throw new Error('手柄控制参数无效');
+    if (!this.connected) throw new Error('请先连接机械臂');
+    if (!this.kinematics) throw new Error('运动学服务未启动');
+    const epoch = ++this.epoch;
+    this.planning = true;
+    try {
+      await this.poll({ calculatePosition: false });
+      this.assertNoDeviceFaults();
+      this.checkAction(epoch);
+      const measuredRaw = this.samples.map(sample => sample.position);
+      const measured = measuredRaw.map(jointAngle);
+      const outside = measured.some(outsideLimit);
+      const limited = message => {
+        this.gamepadTarget = null;
+        this.planning = false;
+        return {...this.snapshot(), gamepadLimit:message};
+      };
+
+      const previous = this.gamepadTarget;
+      const continuing = !outside && previous && previous.gripper === gripper &&
+        direction.every((value,i) => Math.abs(value-previous.direction[i]) < .025);
+      const referenceRaw = continuing ? previous.positions : measuredRaw;
+      // Keep the commanded pose close to actual feedback, even if an input is held down.
+      if (continuing && referenceRaw.some((raw,i) => Math.abs(raw-measuredRaw[i]) > 8)) {
+        if (this.now()-previous.sentAt > 850) {
+          return limited('机械臂未跟上目标，请检查是否受阻。');
+        }
+        return {...this.snapshot(), gamepadWaiting:true};
+      }
+
+      const seed = referenceRaw.map(jointAngle);
+      const stepSeconds = .15;
+      const gripSpeed = 12;
+      if (gripper > 0 && seed[5] < JOINT_LIMITS[5][1]) seed[5] = Math.min(JOINT_LIMITS[5][1], seed[5] + gripSpeed*stepSeconds);
+      if (gripper < 0 && seed[5] > 0) seed[5] = Math.max(0, seed[5] - gripSpeed*stepSeconds);
+      const stepMm = direction.map(value => value*speed*stepSeconds);
+      const translating = direction.some(value => value !== 0);
+      let goal = {angles_deg:seed, limited:false};
+      if (outsideLimit(seed[5], 5)) return limited('夹爪已超出限位，请朝限位范围内开合。');
+      seed[5] = jointAngle(targetPosition(seed[5], 5), 5);
+      if (translating) {
+        goal = await this.kinematics.gamepadStep(seed, stepMm, continuing && gripper === 0 ? previous.lineXyz : undefined);
+      }
+      this.checkAction(epoch);
+      if (goal.limited || goal.angles_deg.some(outsideLimit)) {
+        return limited('这个方向无法在限位内移动。可直接改按其他方向。');
+      }
+      const positions = targetPositions(goal.angles_deg);
+      this.planning = false;
+      if (positions.every((raw,i) => raw === referenceRaw[i])) {
+        return limited('当前方向没有可执行的步进。可直接改按其他方向。');
+      }
+      const quantized = positions.map(jointAngle);
+      this.cartesianTarget = translating ? [...goal.xyz_mm] : null;
+      const distances = quantized.map((angle,i) => Math.abs(angle-measured[i]));
+      const duration = Math.max(stepSeconds, ...distances.map(delta => delta/12));
+      const speeds = distances.map(delta => Math.max(.1, delta/duration));
+      this.gamepadTarget = {positions, direction, gripper, lineXyz:goal.line_xyz_mm, sentAt:this.now()};
+      const result = await this.executePositions(positions, epoch, speeds);
+      return {...result, ...(translating ? {inverseResult:{predicted_xyz_mm:goal.xyz_mm, error_mm:goal.error_mm, angles_deg:quantized}} : {})};
     } finally { if (epoch === this.epoch) this.planning = false; }
   }
   async holdPosition() {
@@ -359,7 +293,6 @@ export class HardwareController {
     } catch (error) { this.stopWarning = `停止未完全确认：${error.message}`; this.error = this.stopWarning; throw new Error(this.stopWarning); }
   }
   async stop() {
-    if (this.teaching) return this.finishTeaching();
     let failure;
     try { await this.holdPosition(); } catch (error) { failure = error; }
     // Do not wait behind IK, or discard valid alarming feedback after a failed hold.
@@ -373,14 +306,11 @@ export class HardwareController {
   }
   async disconnect() {
     this.cancelPlans();
-    if (this.recording) await this.finishTeaching('连接已断开');
-    if (this.running || this.replay?.active) await this.stop();
+    if (this.running) await this.stop();
     await this.io.call('disconnect'); this.connected = false; this.updatedAt = 0; this.samples = [];
     this.running = false; this.targets = null; this.xyz = null; this.cartesianTarget = null; this.sampleIntervalMs = 0; this.readDurationMs = 0;
     this.deviceFaults = []; this.faultKey = ''; this.stopWarning = null; this.hasIssuedMotion = false; this.error = null;
-    this.teaching = false;
-    this.replay = null;
-    this.latestTeachingName = null;
+    this.pid = null; this.pidUpdatedAt = 0;
     return this.snapshot();
   }
 }

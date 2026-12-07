@@ -5,10 +5,11 @@ import sys
 from pathlib import Path
 
 from kinematics import fingertip_offset, forward_kinematics
-from inverse_kinematics import inverse_kinematics
+from inverse_kinematics import gamepad_step, inverse_kinematics
 from fixed_tip_motion import plan_fixed_tip_motion, plan_fixed_tip_orientation
 
-HARDWARE_LIMITS = json.loads((Path(__file__).resolve().parents[1] / 'hardwarePolicy.json').read_text())['jointLimits']
+HARDWARE_POLICY = json.loads((Path(__file__).resolve().parents[1] / 'hardwarePolicy.json').read_text())
+HARDWARE_LIMITS = HARDWARE_POLICY['jointLimits']
 
 
 def main():
@@ -27,6 +28,9 @@ def main():
                     joint_limits_deg=limits,
                     fixed_angles={6: angles[5]} if message.get("keep_gripper", True) else None,
                 )
+            elif method == "gamepad_step":
+                data = gamepad_step(message["angles"], message["delta_mm"], HARDWARE_LIMITS,
+                                    HARDWARE_POLICY['zeroOffsetsDeg'], message.get("line_xyz_mm"))
             elif method == "fixed_tip":
                 motion = message.get("motion", "arm")
                 if motion not in ("arm", "orientation"):

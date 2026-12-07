@@ -66,6 +66,67 @@ def _damped_step(jacobian, error, q, lower, upper, damping):
     return delta
 
 
+def gamepad_step(angles_deg, delta_mm, joint_limits_deg, offsets_deg, line_xyz_mm=None):
+    """One local Cartesian step with bounded joint travel and reduced motion near limits."""
+    q = np.deg2rad(_numbers(angles_deg, 6, "angles"))
+    delta = _numbers(delta_mm, 3, "delta_mm")
+    limits = np.deg2rad(np.asarray(joint_limits_deg, dtype=float))
+    lower, upper = limits.T.copy()
+    lower[5] = upper[5] = q[5]
+
+    def position(radians):
+        return np.asarray(forward_kinematics(np.rad2deg(radians), unit="mm", enforce_limits=False))
+
+    origin = position(q)
+    distance = float(np.linalg.norm(delta))
+    anchor = origin if line_xyz_mm is None else _numbers(line_xyz_mm, 3, "line_xyz_mm")
+    if distance == 0:
+        return {"angles_deg": angles_deg, "xyz_mm": origin.tolist(), "line_xyz_mm": anchor.tolist(),
+                "error_mm": 0., "limited": False}
+
+    # A measured encoder tick can be outside a software limit. Estimate the
+    # derivative at that actual pose and only accept candidates that return inside.
+    overshot = (q < lower) | (q > upper)
+    jacobian = numerical_jacobian(position, q, np.minimum(lower, q), np.maximum(upper, q))
+    direction = delta / distance
+    lateral = np.eye(3) - np.outer(direction, direction)
+    # Keep the other axes along the line selected when this direction was pressed.
+    offset = lateral @ (origin - anchor)
+    error = delta - offset * .5
+    metric = np.eye(3) + 3*lateral
+    working, error = metric @ jacobian, metric @ error
+    guess = _damped_step(working, error, q, lower, upper, damping=35)
+    room = np.where(guess >= 0, upper - q, q - lower)
+    weights = np.clip(room / math.radians(10), 0.10, 1.0)
+    weights[5] = 0
+    step = weights * _damped_step(working * weights, error, q, lower, upper, damping=35)
+    largest = np.max(np.abs(step))
+    if largest > math.radians(1.2):
+        step *= math.radians(1.2) / largest
+    counts_per_degree = 4096 / 360
+    base_counts = np.asarray(offsets_deg) * counts_per_degree
+    lo = np.ceil(np.rad2deg(limits[:,0])*counts_per_degree + base_counts - 1e-9)
+    hi = np.floor(np.rad2deg(limits[:,1])*counts_per_degree + base_counts + 1e-9)
+    for fraction in (1., .5, .25):
+        candidate = q + fraction * step
+        if np.any(overshot & ((candidate < lower) | (candidate > upper))):
+            continue
+        goal = np.rad2deg(np.clip(candidate, lower, upper))
+        counts = np.clip(np.floor(goal*counts_per_degree + base_counts + .5), lo, hi)
+        goal = (counts - base_counts) / counts_per_degree
+        # The controller handles gripper rounding independently of translation.
+        goal[5] = angles_deg[5]
+        xyz = position(np.deg2rad(goal))
+        move = xyz - origin
+        forward = float(move @ direction)
+        deviation = np.linalg.norm(lateral @ (xyz - anchor))
+        if forward >= max(.02, distance*.10) and deviation <= max(.75, np.linalg.norm(offset) - .01):
+            return {"angles_deg": goal.tolist(), "xyz_mm": xyz.tolist(), "line_xyz_mm": anchor.tolist(),
+                    "error_mm": float(np.linalg.norm(move - delta)), "limited": False}
+    return {"angles_deg": angles_deg, "xyz_mm": origin.tolist(), "line_xyz_mm": anchor.tolist(),
+            "error_mm": distance, "limited": True}
+
+
 def inverse_kinematics(target_xyz, *, initial_angles=None, unit="m", tolerance=None,
                        max_iterations=300, restarts=6, damping=0.01, max_step_deg=8.0,
                        tip_offset=None, urdf_path=DEFAULT_URDF, random_seed=0,

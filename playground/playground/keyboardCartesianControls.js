@@ -31,7 +31,7 @@ export function setupKeyboardCartesianControls({ domElement, getState = hardware
     const key=event.key.length===1?event.key.toLowerCase():event.key;
     if(mode()!=='keyboard'||!vectors[key]||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;
     if(event.target instanceof Element&&event.target.closest('input,textarea,select,[contenteditable]'))return;
-    const state=getState();if(!state.connected||!state.online||!state.xyz_mm||motionBlockReason(state))return;
+    const state=getState();if(!state.connected||!state.online||state.teaching||!state.xyz_mm||motionBlockReason(state))return;
     event.preventDefault();if(!keys.size)desired=[...state.xyz_mm];keys.add(key);
     showMessage('键盘移动中：松开按键或点击停止即可中止。');
   }
@@ -47,7 +47,7 @@ export function setupKeyboardCartesianControls({ domElement, getState = hardware
   window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',blur);
   document.addEventListener('visibilitychange',visibility);document.addEventListener('focusin',focus);
   window.addEventListener('hardware-mode-change',modeChanged);window.addEventListener('hardware-stop',stopped);
-  const unsubscribe=subscribe(state=>{if(!state.connected||!state.online||motionBlockReason(state))cancel(false);});
+  const unsubscribe=subscribe(state=>{if(!state.connected||!state.online||state.teaching||motionBlockReason(state))cancel(false);});
   return {
     update(time){
       const seconds=lastTime===null?0:(time-lastTime)/1000;lastTime=time;

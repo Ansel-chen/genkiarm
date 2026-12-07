@@ -4,6 +4,10 @@ import policy from './hardwarePolicy.json' with { type: 'json' };
 export const JOINT_LIMITS = Object.freeze(policy.jointLimits.map(pair => Object.freeze(pair)));
 export const DIRECTIONS = Object.freeze(policy.directions);
 export const ZERO_OFFSETS_DEG = Object.freeze(policy.zeroOffsetsDeg);
+export const DRAG_SPEED_PRESETS = Object.freeze(policy.dragSpeedPresetsMmS);
+export const GAMEPAD_MAX_SPEED = 20;
+export const GAMEPAD_DEFAULT_SPEED = 8;
+export const GAMEPAD_MIN_SPEED = 2;
 export const STANDBY_ANGLES = Object.freeze(policy.standbyAngles);
 export function assertTargetAngle(angle, index) {
   if (typeof angle !== 'number' || !Number.isFinite(angle)) throw new Error('请输入有效角度');
@@ -23,6 +27,8 @@ export function deviceFaults(samples = []) {
   });
 }
 export function motionBlockReason(state, now = Date.now()) {
+  if (state.actRun) return 'ACT 模型正在控制机械臂';
+  if (state.teleop) return '双臂遥操作占用控制，请先停止遥操作';
   const faults = state.deviceFaults || deviceFaults(state.samples);
   if (faults.length) return faults.map(f => f.message).join('；');
   if (state.updatedAt && now - state.updatedAt > 1000) return '位置反馈已过期，请检查连接；未发送新目标';

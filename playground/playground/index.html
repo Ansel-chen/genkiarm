@@ -597,11 +597,28 @@
 .hardware-panel input[type=checkbox] { margin-right:5px; }.hardware-panel button { margin:5px 0; padding:9px; width:100%; border:0; border-radius:4px; background:#267e98; color:white; cursor:pointer; }
 .hardware-panel button:disabled { opacity:.4; cursor:default; }.hardware-inline { display:flex; gap:8px; }.hardware-inline>* { flex:1; min-width:0; }
 .hardware-scroll { overflow-x:auto; }.hardware-panel td input[type=number] { width:90px; margin:0; padding:7px 4px; }.hardware-panel table { border-collapse:collapse; width:100%; font-size:11px; white-space:nowrap; }.hardware-panel td,.hardware-panel th { padding:7px 3px; border-bottom:1px solid #38505a; text-align:left; }.hardware-note { color:#acc6cc; }
+
+.act-preview-warning { background:#4a322c; color:#ffd9aa; }
 body.direct-hardware-mode #tipPositionPanel, body.direct-hardware-mode #servoAngleSection, body.direct-hardware-mode #keyboardControlSection, body.direct-hardware-mode #controlPanel > .global-controls { display:none; }
 body.direct-hardware-mode .hardware-panel { margin-top:0; }
 body.direct-hardware-mode .control-methods > br { display:none; }
 @media (max-width: 1000px) { body.hardware-live #tipPositionPanel { display:none; } body.hardware-live #controlPanel { width:300px; } }
-#hardwareStop { background:#ab7029; }#hardwareRelease { background:#9c4141; }
+
+
+#hardwareDragSpeeds button[aria-pressed="true"] { background:#a76d25; outline:2px solid #f3c778; }
+#hardwareDragSpeeds[hidden] { display:none; }
+#hardwareSpeedControl[hidden] { display:none; }
+#teleopAxes td:nth-child(2), #teleopAxes td:nth-child(3) { font-variant-numeric:tabular-nums; }
+#teleopAxes small { display:block; color:#acc6cc; }
+#teleopAxes select { width:auto; margin:0; }
+#dualArmLegend { position:fixed; z-index:10; right:20px; top:20px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; pointer-events:none; color:#e3eff2; }
+#dualArmLegend[hidden] { display:none; }
+#dualArmLegend span { padding:7px 11px; background:#152a32; border-radius:5px; border-left:4px solid #53cad4; font-size:13px; }
+#dualArmLegend span:last-child { border-color:#f4ae61; }
+@media (max-width:760px) {
+  body.dual-arm-mode #controlPanel { max-height:52dvh; }
+  #dualArmLegend { top:8px; right:8px; }
+}
 </style></head>
     <body class="direct-hardware-mode">
 
@@ -609,6 +626,9 @@ body.direct-hardware-mode .control-methods > br { display:none; }
         <!-- 添加舵机限位和错误提醒框 -->
         <div id="servoLimitAlert"></div>
         <div id="jointLimitAlert"></div>
+        <div id="dualArmLegend" hidden aria-label="双臂模型图例">
+            <span id="dualArmLeaderCaption">主臂 · 7–12 号</span><span id="dualArmFollowerCaption">从臂 · 1–6 号</span>
+        </div>
 
         <aside class="tip-position-panel" id="tipPositionPanel" aria-label="夹爪指尖三维坐标">
             <h3>夹爪指尖坐标</h3>
@@ -728,46 +748,83 @@ body.direct-hardware-mode .control-methods > br { display:none; }
 
                 <br>
                 <section id="hardwarePanel" class="hardware-panel" aria-label="真实机械臂">
-                    <h3>真实机械臂 · 四种移动方式</h3>
+                    <h3>真实机械臂</h3>
                     <p id="hardwareStatus" role="status">连接只读取位置；点击运行才驱动实物。</p>
                     <button id="connectRealRobot" type="button" class="connect-button">连接机械臂</button>
-                    <label>移动方式<select id="hardwareMode"><option value="angles">① 输入关节角度</option><option value="xyz">② 输入末端 XYZ</option><option value="drag">③ 拖动末端 XYZ，点击运行</option><option value="keyboard">④ 键盘移动末端</option></select></label>
-                    <label>运行速度 <output id="hardwareSpeedValue">20</output> <span id="hardwareSpeedUnit">°/s</span><input id="hardwareSpeed" type="range" min="1" max="60" step="1" value="20" style="width:100%"></label>
+                    <label>移动方式<select id="hardwareMode"><option value="angles">① 输入关节角度</option><option value="xyz">② 输入末端 XYZ</option><option value="drag">③ 拖动末端 XYZ，点击运行</option><option value="keyboard">④ 键盘移动末端</option><option value="gamepad">⑤ Xbox 手柄</option><option value="teleop">⑥ 双臂遥操作</option></select></label>
+                    <label id="hardwareSpeedControl">运行速度 <output id="hardwareSpeedValue">20</output> <span id="hardwareSpeedUnit">°/s</span><input id="hardwareSpeed" type="range" min="1" max="60" step="1" value="20" style="width:100%"></label>
+                    <div id="hardwareDragSpeeds" class="hardware-inline" role="group" aria-label="第三种移动方式速度" hidden><button id="hardwareDragSpeed100" type="button" aria-pressed="false">慢 · 100</button><button id="hardwareDragSpeed200" type="button" aria-pressed="true">中 · 200</button><button id="hardwareDragSpeed300" type="button" aria-pressed="false">快 · 300</button></div>
                     <p id="hardwareActualXyz" class="hardware-note">等待末端位置反馈</p>
-                    <p class="hardware-note">目标软件限位：1～5号 −90°～90°，6号 0°～90°。范围内仍需留意结构碰撞和负载。</p>
+                    <p id="hardwareJointLimitSummary" class="hardware-note"></p>
                     <div id="hardwareJointMode"><div class="hardware-scroll"><table><thead><tr><th>关节</th><th>实际角度</th><th>目标角度 / °</th></tr></thead><tbody id="hardwareReadings"></tbody></table></div></div>
+                    <div id="hardwareTeleopMode" hidden>
+                        <p class="hardware-note">开始遥操作后，手动摆动主臂（7–12 号），从臂（1–6 号）逐轴跟随。</p>
+                        <div class="hardware-scroll"><table aria-label="主臂和从臂实测关节角度"><thead><tr><th>关节</th><th>主臂角度</th><th>从臂角度</th><th>方向</th></tr></thead><tbody id="teleopAxes"></tbody></table></div>
+                        <p id="teleopLeaderStatus" class="hardware-note">等待主臂角度。</p>
+                        <div class="hardware-inline"><button id="teleopStart" type="button" disabled>开始遥操作</button><button id="teleopStop" type="button" disabled>停止遥操作</button></div>
+                        <p id="teleopStatus" role="status">请先连接执行臂。</p>
+                        <label for="teleopRecordTask">任务描述</label>
+                        <input id="teleopRecordTask" type="text" maxlength="160" placeholder="例如：将空药盒放到标记区" style="box-sizing:border-box;width:100%;padding:7px">
+                        <div class="hardware-inline">
+                            <button id="teleopRecordStart" type="button" disabled>开始录制</button>
+                            <button id="teleopRecordSave" type="button" disabled>结束并保存</button>
+                            <button id="teleopRecordDiscard" type="button" disabled>废弃本段</button>
+                        </div>
+                        <p id="teleopRecordStatus" role="status">开始录制会打开双摄并在就绪后启动遥操作。</p>
+                        <div id="teleopRecordViews" hidden>
+                            <div class="hardware-inline">
+                                <img id="teleopRecordFront" alt="固定相机画面" style="width:100%;aspect-ratio:4/3;object-fit:contain">
+                                <img id="teleopRecordWrist" alt="腕部相机画面" style="width:100%;aspect-ratio:4/3;object-fit:contain">
+                            </div>
+                            <p id="teleopRecordCameraStatus" class="hardware-note" role="status"></p>
+                            <button id="teleopRecordCameraStop" type="button">关闭相机</button>
+                        </div>
+                    </div>
                     <div id="hardwareCartesianMode" hidden>
                         <div class="hardware-inline"><label>X / mm<input id="hardwareX" type="number" step="any"></label><label>Y / mm<input id="hardwareY" type="number" step="any"></label><label>Z / mm<input id="hardwareZ" type="number" step="any"></label></div>
                         <button id="hardwareUseCurrent" type="button">使用当前末端位置</button>
-                        <p class="hardware-note">Base 坐标系，位置点为模型活动手指指尖。夹爪开合保持当前值。</p>
+                        <p class="hardware-note">Base 坐标系，位置点为模型活动手指指尖。</p>
                     </div>
                     <p id="hardwareKeyboardHint" hidden>点击3D画面后：W/S 前后（±X），A/D 左右（±Y），↑/↓ 升降（±Z）。按住移动，松开停止；速度单位mm/s。</p>
-                    <p id="hardwareDragHint" hidden>拖动红X、绿Y、蓝Z箭头调整橙色目标点；点击运行后实物才移动，模型显示实际反馈。</p>
+                    <div id="hardwareGamepadHint" hidden>
+                        <p>X 左、B 右、Y 前、A 后。左摇杆上下升降，按住 LT 张开夹爪，按住 RT 合拢。松开后保持当前位置。</p>
+                        <p id="hardwareGamepadStatus" role="status">等待手柄。</p>
+                    </div>
+                    <p id="hardwareDragHint" hidden>拖动红X、绿Y、蓝Z箭头调整橙色目标点；点击运行后实物才移动，模型显示实际反馈。慢100、中200、快300 mm/s，实际速度受关节能力和姿态限制。</p>
                     <div class="hardware-inline"><button id="hardwareRun" type="button">运行</button><button id="hardwareStop" type="button">停止并保持</button></div>
                     <button id="hardwareStandby" type="button">返回待机姿势</button>
                     <p class="hardware-note">待机角度：0°、90°、−90°、−90°、0°、0°；按速度滑块（°/s）执行。报警或失联时需先排除故障。</p>
                     <p id="hardwareFreshness">连接后自动填入当前姿态。</p>
-                    <p class="hardware-note">角度为绝对角度，XYZ单位mm；点击运行、返回待机或按移动键会驱动实物，停止保持当前位置。停止依赖USB通信；失联时可断开外接电源。</p>
-                    <details id="hardwareTeachPanel" open>
-                        <summary>全手动示教录制</summary>
-                        <p class="hardware-note">扶住机械臂，手动移动五个关节和第六轴夹爪。结束时先放稳机械臂。</p>
-                        <label><input id="hardwareTeachSupported" type="checkbox"> 我已托住大臂</label>
-                        <div class="hardware-inline"><button id="hardwareTeachRelease" type="button" disabled>释放六轴扭矩</button><button id="hardwareTeachStart" type="button" disabled>释放扭矩并开始录制</button></div>
-                        <div class="hardware-inline"><button id="hardwareTeachFinish" type="button" disabled>结束并保存</button><button id="hardwareTeachRetry" type="button" disabled>重录本段</button><button id="hardwareTeachExit" type="button" disabled>退出示教模式</button></div>
-                        <p id="hardwareTeachStatus" role="status">连接机械臂后可录制。</p>
-                        <p id="hardwareTeachTorque" class="hardware-note">等待六轴扭矩反馈。</p>
-                        <div id="hardwareTeachPreviews" hidden>
-                            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
-                                <div><p class="hardware-note">固定视角 · 2K USB Camera</p><img id="hardwareTeachPreview" alt="录制中的固定相机画面" style="width:100%;aspect-ratio:4/3;object-fit:contain;background:#151a21"></div>
-                                <div><p class="hardware-note">腕部视角 · icSpring</p><img id="hardwareTeachWristPreview" alt="录制中的腕部相机画面" style="width:100%;aspect-ratio:4/3;object-fit:contain;background:#151a21"></div>
+                    <details open>
+                        <summary>双摄像头</summary>
+                        <div class="hardware-inline"><button id="cameraPreviewStart" type="button" disabled>打开双摄像头</button><button id="cameraPreviewStop" type="button" disabled>关闭预览</button></div>
+                        <p id="cameraPreviewStatus" role="status" style="overflow-wrap:anywhere">摄像头预览已关闭。</p>
+                        <div id="cameraPreviewViews" hidden>
+                            <div class="hardware-inline">
+                                <div>固定视角<img id="cameraPreviewFront" alt="固定摄像头直播画面" style="width:100%;aspect-ratio:4/3;object-fit:contain"></div>
+                                <div>腕部视角<img id="cameraPreviewWrist" alt="腕部摄像头直播画面" style="width:100%;aspect-ratio:4/3;object-fit:contain"></div>
                             </div>
                         </div>
-                        <p class="hardware-note">退出示教前请放稳机械臂并移开双手。下一次运行时舵机会重新开启扭矩。</p>
-                        <button id="hardwareTeachReplay" type="button" disabled>回放上次示教</button>
-                        <p id="hardwareTeachReplaySource" class="hardware-note"></p>
-                        <p class="hardware-note">回放会驱动实机。放稳机械臂、移开双手并清空通往起点的路线，再开始回放。</p>
-                        <p id="hardwareTeachReplayStatus" role="status"></p>
                     </details>
+                    <details id="actInferencePanel" open>
+                        <summary>ACT 模型推理</summary>
+                        <p class="hardware-note">选择本机 LeRobot ACT checkpoint。ACT 按官方动作队列逐步取出目标；机械臂按舵机原生速度执行，不加网页角速度限幅。</p>
+                        <label for="actInferenceModel">模型 checkpoint</label>
+                        <select id="actInferenceModel" disabled><option>正在读取本机模型…</option></select>
+                        <div class="hardware-inline"><button id="actInferenceStart" type="button" disabled>开始推理并运行</button><button id="actInferenceStop" type="button" hidden>停止并保持</button></div>
+                        <p id="actInferenceStatus" role="status">连接机械臂后可以启动本地 ACT。</p>
+                    </details>
+                    <details id="hardwarePidPanel" open>
+                        <summary>六轴 PID 统一调节</summary>
+                        <div class="hardware-inline"><label>P · 比例<input id="hardwarePidP" type="number" min="0" max="254" step="1"></label><label>I · 积分<input id="hardwarePidI" type="number" min="0" max="254" step="1"></label><label>D · 微分<input id="hardwarePidD" type="number" min="0" max="254" step="1"></label></div>
+                        <button id="hardwarePidApply" type="button">应用到全部舵机</button>
+                        <div class="hardware-inline"><button id="hardwarePidRead" type="button">读取当前 PID</button><button id="hardwarePidRestore" type="button">恢复连接时 PID</button></div>
+                        <p id="hardwarePidStatus" role="status">连接后读取各舵机当前PID。</p>
+                        <div class="hardware-scroll"><table><thead><tr><th>关节</th><th>P</th><th>I</th><th>D</th></tr></thead><tbody id="hardwarePidReadings"></tbody></table></div>
+                        <p class="hardware-note">参数为0～254原始值。输入不生效，点击应用才统一写入；请先停止当前动作并支撑机械臂。修改参数可能立即改变保持力或引起振荡，各关节需要分别观察。</p>
+                        <p class="hardware-note">临时试调，不解锁EEPROM。断电按舵机保存参数恢复；恢复按钮使用各舵机本次连接时的值。刷新、重连不会自动应用输入值。</p>
+                    </details>
+                    <p class="hardware-note">角度为绝对角度，XYZ单位mm；点击运行、返回待机或按移动键会驱动实物，停止保持当前位置。停止依赖USB通信；失联时可断开外接电源。</p>
                 </section>
 
             </div>

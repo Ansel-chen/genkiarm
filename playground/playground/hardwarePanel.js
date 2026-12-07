@@ -1,8 +1,12 @@
 import { SERVO_JOINTS } from './servoAngleControls.js';
-import { JOINT_LIMITS, STANDBY_ANGLES, alarmMessage, motionBlockReason } from './hardwarePolicy.js';
+import { JOINT_LIMITS, STANDBY_ANGLES, DRAG_SPEED_PRESETS, GAMEPAD_MIN_SPEED, GAMEPAD_MAX_SPEED, GAMEPAD_DEFAULT_SPEED, alarmMessage, motionBlockReason } from './hardwarePolicy.js';
+import { setupDualArmPanel } from './dualArmPanel.js';
+import { setupActInferencePanel } from './actInferencePanel.js';
 let state = { connected: false, samples: [], running: false, available: true };
 let socket; let sequence = 0; let initialized = false; let lastAt = 0; let seeded = false; let xyzSeeded = false;
+let lastStateAt = 0;
 let operationError = ''; const requests = new Map(); const listeners = new Set(); const originalIgnoreLimits = new Map();
+let pidSeeded = false, pidMessage = '';
 export function hardwareConnected() { return state.connected; }
 export function hardwareState() { return { ...state, online: socket?.readyState === WebSocket.OPEN }; }
 export function subscribeHardware(listener) { listeners.add(listener); listener(hardwareState()); return () => listeners.delete(listener); }
@@ -18,14 +22,35 @@ export function requestHardware(op, args = {}) {
 export function setupHardwarePanel() {
   if (initialized) return; initialized = true;
   const el = id => document.getElementById(id); const status = el('hardwareStatus');
+  const dualArm = setupDualArmPanel(requestHardware, () => window.dispatchEvent(new Event('hardware-stop')));
+  const actInference = setupActInferencePanel(requestHardware, () => window.dispatchEvent(new Event('hardware-stop')));
+  const limitSummary = JOINT_LIMITS.map(([min,max],i) => `${i+1}号 ${min}°～${max}°`).join(' · ');
+  el('hardwareJointLimitSummary').textContent = `目标软件限位：${limitSummary}。`;
   el('hardwareReadings').innerHTML = SERVO_JOINTS.map((joint,i) => `<tr><td>${joint.label}</td><td id="hw-angle-${i+1}">—</td><td><input id="hw-target-${i+1}" type="number" step="any" min="${JOINT_LIMITS[i][0]}" max="${JOINT_LIMITS[i][1]}" aria-label="${joint.label}目标角度" placeholder="连接后填入"></td></tr>`).join('');
   const fields = SERVO_JOINTS.map((_,i) => el(`hw-target-${i+1}`));
   const xyzFields = ['X','Y','Z'].map(axis => el(`hardware${axis}`));
-  const teachSupport = el('hardwareTeachSupported');
-  const teachPreviews = {front:el('hardwareTeachPreview'), wrist:el('hardwareTeachWristPreview')};
-  const displayedFrames = {front:null, wrist:null};
-  let teachingError = '';
+  const pidFields = Object.fromEntries(['P','I','D'].map(key => [key,el(`hardwarePid${key}`)]));
   const mode = () => el('hardwareMode').value;
+  function heartbeat() {
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({op:'heartbeat', observeLeader:mode()==='teleop'}));
+    }
+  }
+  function modeChanged() {
+    window.dispatchEvent(new Event('hardware-mode-change'));
+    heartbeat();
+  }
+  let dragSpeed=200, gamepadSpeed=GAMEPAD_DEFAULT_SPEED, previousSpeedMode=null;
+  function syncSpeedRange() {
+    const slider=el('hardwareSpeed');const max=mode()==='drag'?300:mode()==='gamepad'?GAMEPAD_MAX_SPEED:60;
+    slider.min=String(mode()==='gamepad'?GAMEPAD_MIN_SPEED:1);
+    slider.max=String(max);
+    if(mode()==='drag') {
+      if(previousSpeedMode!=='drag'||!DRAG_SPEED_PRESETS.includes(Number(slider.value)))slider.value=String(dragSpeed);
+    } else if(mode()==='gamepad'&&previousSpeedMode!=='gamepad')slider.value=String(gamepadSpeed);
+    else if(Number(slider.value)>max)slider.value=String(max);
+    previousSpeedMode=mode();
+  }
   function fillCurrentXyz() { if (state.xyz_mm) xyzFields.forEach((field,i) => { field.value = state.xyz_mm[i].toFixed(2); }); }
   function modelFeedback() {
     const robot = window.robot;
@@ -38,29 +63,42 @@ export function setupHardwarePanel() {
     robot.updateMatrixWorld(true);
   }
   function render() {
+    syncSpeedRange();
     const online = socket?.readyState === WebSocket.OPEN; const connected = state.connected && online;
     const blocked = motionBlockReason(state);
-    const pending = [...requests.values()].some(x => ['run','run_xyz','standby'].includes(x.op));
-    const teachBusy = [...requests.values()].some(x => x.op.startsWith('teach_'));
-    const teaching = !!state.teaching;
-    const replay = state.teachReplay;
-    const replayActive = !!replay?.active;
+    const pending = [...requests.values()].some(x => ['run','run_xyz','run_gamepad','standby','pid_set','pid_restore'].includes(x.op));
+    const pidBusy = [...requests.values()].some(x => x.op.startsWith('pid_'));
+    const teleoperating = !!state.teleop;
+    const actRunning = !!state.actRun;
+    const teleopMode = mode() === 'teleop';
     const connecting = [...requests.values()].some(x => ['connect','disconnect'].includes(x.op));
+    const readyForTrial = connected && seeded && !blocked && !state.stopWarning && !state.running &&
+      !state.planning && !teleoperating && !pidBusy && !pending && !connecting && !actRunning;
+    dualArm?.update(state, online, readyForTrial && state.owned && !teleoperating,
+      false, teleopMode);
+    actInference.update(hardwareState());
     el('connectRealRobot').textContent = state.connected ? '断开连接' : '连接机械臂';
-    el('connectRealRobot').disabled = !online || !state.available || connecting;
-    el('hardwareRun').disabled = teaching || teachBusy || replayActive || !connected || !seeded || pending || !!blocked;
+    el('connectRealRobot').disabled = !online || !state.available || connecting || teleoperating || actRunning;
+    el('hardwareRun').disabled = actRunning || !connected || !seeded || pending || !!blocked;
     el('hardwareStop').disabled = !connected;
-    el('hardwareMode').disabled = teaching || teachBusy || replayActive;
-    el('hardwareStandby').disabled = teaching || teachBusy || replayActive || !connected || !seeded || !!blocked || [...requests.values()].some(x => x.op==='standby');
+    el('hardwareMode').disabled = teleoperating || actRunning;
+    el('hardwareStandby').disabled = teleoperating || actRunning || !connected || !seeded || !!blocked || pidBusy || [...requests.values()].some(x => x.op==='standby');
     el('hardwareStandby').title = blocked || '返回固定关节角度：0°、90°、−90°、−90°、0°、0°';
-    el('hardwareRun').hidden = mode() === 'keyboard';
+    el('hardwareRun').hidden = ['keyboard','gamepad','teleop'].includes(mode());
     el('hardwareJointMode').hidden = mode() !== 'angles';
-    el('hardwareCartesianMode').hidden = mode() === 'angles';
+    el('hardwareCartesianMode').hidden = mode() === 'angles' || teleopMode;
+    el('hardwareSpeedControl').hidden = teleopMode;
+    el('hardwareActualXyz').hidden = teleopMode;
+    el('hardwareJointLimitSummary').hidden = teleopMode;
     el('hardwareDragHint').hidden = mode() !== 'drag';
     el('hardwareKeyboardHint').hidden = mode() !== 'keyboard';
+    el('hardwareGamepadHint').hidden = mode() !== 'gamepad';
+    el('hardwareSpeed').hidden = mode() === 'drag';
+    el('hardwareDragSpeeds').hidden = mode() !== 'drag';
+    for(const speed of DRAG_SPEED_PRESETS)el(`hardwareDragSpeed${speed}`).setAttribute('aria-pressed',String(speed===Number(el('hardwareSpeed').value)));
     el('hardwareSpeedValue').textContent = el('hardwareSpeed').value;
     el('hardwareSpeedUnit').textContent = mode() === 'angles' ? '°/s' : 'mm/s';
-    xyzFields.forEach(f => { f.disabled = !connected; f.readOnly = ['drag','keyboard'].includes(mode()); });
+    xyzFields.forEach(f => { f.disabled = !connected; f.readOnly = ['drag','keyboard','gamepad'].includes(mode()); });
     el('hardwareUseCurrent').disabled = !connected || !state.xyz_mm;
     el('hardwareUseCurrent').hidden = mode() !== 'xyz';
     fields.forEach(f => { f.disabled = !connected; });
@@ -76,80 +114,69 @@ export function setupHardwarePanel() {
     const activity = state.stopWarning ? '停止未确认' : state.deviceFaults?.length ? '舵机报警' : state.planning ? '求解中' : state.running ? '运行中' : '已连接';
     el('hardwareFreshness').textContent = state.connected ? `${hz} · ${activity}${state.readErrorCount?` · 通信读取异常 ${state.readErrorCount} 次`:''}` : '连接后填入当前位置。';
     el('hardwareFreshness').title = state.lastReadFault?.error || '';
-    const canTeach = connected && state.owned && !teachBusy && !pending && !replayActive && !state.running && !state.planning && !state.teachingRecording;
-    const verifiedOff = teaching && state.samples.length === 6 && state.samples.every(s => s.torque === 0);
-    teachSupport.disabled = !canTeach || verifiedOff;
-    el('hardwareTeachRelease').disabled = !canTeach || !teachSupport.checked || verifiedOff;
-    el('hardwareTeachStart').disabled = !canTeach || (!teachSupport.checked && !verifiedOff);
-    el('hardwareTeachStart').textContent = verifiedOff ? '开始录制' : '释放扭矩并开始录制';
-    el('hardwareTeachFinish').disabled = !connected || !state.owned || teachBusy || !state.teachingRecording;
-    el('hardwareTeachRetry').disabled = el('hardwareTeachFinish').disabled;
-    el('hardwareTeachExit').disabled = !connected || !state.owned || teachBusy || !teaching || state.teachingRecording;
-    const replayButton = el('hardwareTeachReplay');
-    replayButton.textContent = replayActive ? '停止回放' : '回放上次示教';
-    replayButton.disabled = !connected || !state.owned ||
-      (!replayActive && (!canTeach || !!blocked || !!state.stopWarning));
-    const replayStatus = replay?.phase === 'approach' ? `正在回到起始姿态 · ${replay.name}` :
-      replay?.phase === 'playing' ? `回放 ${replay.name} · ${replay.step} / ${replay.total} 帧` :
-      replay?.phase === 'done' ? `已回放 ${replay.name}` :
-      replay?.phase === 'stopped' ? (replay.error || '回放已停止') : '';
-    const replayAdjustment = replay?.adjustedFrames
-      ? ` · ${replay.adjustedFrames} 帧按限位修正，最大 ${replay.maxLimitAdjustmentDeg.toFixed(2)}°` : '';
-    el('hardwareTeachReplayStatus').textContent = replayStatus + replayAdjustment;
-    el('hardwareTeachReplaySource').textContent = connected && state.latestTeachingName ? `最近保存 ${state.latestTeachingName}` : '';
-    const teachingResult = state.teachResult;
-    el('hardwareTeachStatus').textContent = teachBusy ? '正在处理示教操作…' : teachingError ||
-      (
-      state.teachingRecording ? `六轴已释放扭矩，双相机录制中 · ${state.teachCount ?? 0} 个关节样本` :
-      teachingResult?.discarded ? '本段已标记为废弃。摆好起始姿态后，点击「开始录制」。' :
-      teachingResult ? (teachingResult.error ? `示教中断，已保留原始文件：${teachingResult.error}` : `已保存 ${teachingResult.name} · ${teachingResult.count} 个关节样本`) :
-      verifiedOff ? '六轴已释放扭矩，可以手动移动。' :
-      teaching ? '示教已锁定运动，请确认扭矩反馈。' :
-      !connected ? '请先连接机械臂。' :
-      state.running || state.planning ? '请先点「停止并保持」。' : '托住大臂后勾选确认，再释放扭矩。'
-      );
-    el('hardwareTeachTorque').textContent = connected && state.samples.length === 6
-      ? state.samples.map(s => `${s.id}号 ${s.torque === 0 ? '已释放' : '有扭矩'}`).join(' · ')
-      : '等待六轴扭矩反馈。';
-    const teachingFrames = connected && state.owned && state.teachingRecording ? state.teachFrames : null;
-    el('hardwareTeachPreviews').hidden = !teachingFrames;
-    for (const [view, preview] of Object.entries(teachPreviews)) {
-      const frame = teachingFrames?.[view] ?? null;
-      if (frame === displayedFrames[view]) continue;
-      displayedFrames[view] = frame;
-      if (frame) preview.src = `/teaching-preview.jpg?view=${view}&frame=${encodeURIComponent(frame)}`;
-      else preview.removeAttribute('src');
+    const pidRows=connected?(state.pid?.rows||[]):[];
+    if(!pidSeeded&&pidRows.length===6){
+      for(const key of ['P','I','D']){
+        const complete=pidRows.every(row=>Number.isInteger(row[key]));
+        const same=complete&&pidRows.every(row=>row[key]===pidRows[0][key]);
+        pidFields[key].value=same?pidRows[0][key]:'';pidFields[key].placeholder=complete?'各机不同':'读取不完整';
+      }
+      pidSeeded=true;
     }
+    el('hardwarePidRead').disabled=!connected||pidBusy||teleoperating||actRunning;
+    el('hardwarePidApply').disabled=teleoperating||actRunning||!connected||pidBusy||state.running||state.planning||!!blocked;
+    el('hardwarePidRestore').disabled=teleoperating||actRunning||!connected||pidBusy||state.running||state.planning||state.pid?.baseline?.length!==6;
+    el('hardwarePidApply').title=state.running||state.planning?'请先点击停止，再应用PID':blocked||'统一修改六个舵机并逐个读回';
+    el('hardwarePidReadings').innerHTML=SERVO_JOINTS.map((joint,i)=>{
+      const row=pidRows.find(row=>row.id===i+1);
+      return `<tr><td>${joint.label}</td>${['P','I','D'].map(key=>`<td>${Number.isInteger(row?.[key])?row[key]:'—'}</td>`).join('')}</tr>`;
+    }).join('');
+    const pidFaults=pidRows.filter(row=>row.error||row.alarm).map(row=>row.error||`${row.id}号${alarmMessage(row.alarm)}`);
+    el('hardwarePidStatus').textContent=pidMessage||state.pid?.errors?.join('；')||pidFaults.join('；')||(connected?'表中为实际读回值；输入框是待应用到全部舵机的统一目标。':'连接后读取各舵机当前PID。');
     status.textContent = (state.deviceFaults?.length || state.stopWarning ? state.error || blocked : '') || blocked || operationError || state.error || (state.planning ? '正在求解目标，停止可随时取消。' : state.connected ? '选择移动方式，运行会驱动实物；停止保持当前位置。' : '连接只读取位置；点击运行、返回待机或按移动键才驱动实物。');
   }
   async function command(op,args={}) {
-    const isTeaching = op.startsWith('teach_');
-    if (isTeaching) teachingError = '';
-    operationError = ''; const pending = requestHardware(op,args); render();
+    const isPid=op.startsWith('pid_');
+    if(isPid)pidMessage='';else operationError = '';
+    const pending = requestHardware(op,args); render();
     try {
       const result = await pending;
       if (op==='stop') operationError=result?.deviceFaults?.length ? '停止目标已发送，舵机报警仍存在；请支撑并断电检查。' : '已停止，保持当前位置。';
       if (op==='standby') operationError='待机目标已发送；停止可随时中止。';
+      if(isPid){
+        if(result?.pid)state={...state,pid:result.pid,pidUpdatedAt:result.pidUpdatedAt};
+        if(op==='pid_restore')pidSeeded=false;
+        pidMessage=op==='pid_set'?'已应用到六个舵机，并逐个读回确认。':op==='pid_restore'?'已恢复各舵机本次连接时的PID。':'已读取六个舵机的当前PID。';
+      }
       return result;
     }
-    catch (error) { if (isTeaching) teachingError=error.message; else if (!error.cancelled) operationError=error.message; }
+    catch (error) {
+      if (!error.cancelled) {if(isPid)pidMessage=error.message;else operationError=error.message;}
+    }
     finally { render(); }
   }
   function open() {
     socket = new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/hardware-ws`);
-    socket.addEventListener('open',render);
+    socket.addEventListener('open',()=>{ heartbeat(); render(); });
     socket.addEventListener('message',event=>{
       const message=JSON.parse(event.data);
       if (message.type==='state') {
+        lastStateAt=Date.now();
         const wasConnected=state.connected;
         const newFault=message.deviceFaults?.length && (!state.deviceFaults?.length || message.faultGeneration!==state.faultGeneration);
         state=message; document.body.classList.toggle('hardware-live',state.connected);
         if(newFault){operationError='';window.dispatchEvent(new Event('hardware-stop'));}
-        if (!state.connected) { seeded=false;xyzSeeded=false;teachSupport.checked=false;if(wasConnected){for(const[joint,value]of originalIgnoreLimits)joint.ignoreLimits=value;originalIgnoreLimits.clear();} }
+        if (!state.connected) { seeded=false;xyzSeeded=false;pidSeeded=false;pidMessage='';if(wasConnected){for(const[joint,value]of originalIgnoreLimits)joint.ignoreLimits=value;originalIgnoreLimits.clear();} }
         if (state.connected&&!seeded&&state.samples.length===6) { for(const sample of state.samples)fields[sample.id-1].value=(sample.id===6?Math.max(JOINT_LIMITS[5][0],sample.angle):sample.angle).toFixed(2);seeded=true; }
         if (state.xyz_mm&&!xyzSeeded) { fillCurrentXyz();xyzSeeded=true; }
         if (state.updatedAt!==lastAt) { modelFeedback();lastAt=state.updatedAt; }
         for(const listener of listeners)listener(hardwareState());render();
+      } else if (message.type==='act-run') {
+        actInference.receive(message);
+        render();
+      } else if (message.type==='camera-preview' || message.type==='teleop-status') {
+        dualArm?.receive(message);
+        render();
       } else if (message.type==='result') {
         const request=requests.get(message.id);if(!request)return;requests.delete(message.id);clearTimeout(request.timer);
         if(message.ok) request.resolve(message.data);
@@ -158,6 +185,15 @@ export function setupHardwarePanel() {
       }
     });
     socket.addEventListener('close',()=>{
+      dualArm?.disconnected();
+      actInference.disconnected();
+      state = { connected:false, samples:[], running:false, available:true };
+      lastAt=lastStateAt=0;
+      seeded=xyzSeeded=pidSeeded=false;
+      pidMessage='';
+      document.body.classList.toggle('hardware-live',false);
+      for (const [joint,value] of originalIgnoreLimits) joint.ignoreLimits=value;
+      originalIgnoreLimits.clear();
       for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('本地服务已断开'));}requests.clear();
       window.dispatchEvent(new Event('hardware-stop'));
       for(const listener of listeners)listener(hardwareState());
@@ -165,54 +201,54 @@ export function setupHardwarePanel() {
     });
   }
   el('connectRealRobot').addEventListener('click',()=>void command(state.connected?'disconnect':'connect'));
-  teachSupport.addEventListener('change',render);
-  function startTeach(op, button) {
-    if (button.disabled) return;
-    teachSupport.checked=false;
-    window.dispatchEvent(new Event('hardware-stop'));
-    el('hardwareMode').value='angles';
-    window.dispatchEvent(new Event('hardware-mode-change'));
-    void command(op);
-  }
-  el('hardwareTeachRelease').addEventListener('click',event=>startTeach('teach_release',event.currentTarget));
-  el('hardwareTeachStart').addEventListener('click',event=>startTeach('teach_start',event.currentTarget));
-  el('hardwareTeachFinish').addEventListener('click',()=>void command('teach_finish'));
-  el('hardwareTeachRetry').addEventListener('click',event=>{
-    if (!event.currentTarget.disabled) void command('teach_retry');
-  });
-  el('hardwareTeachExit').addEventListener('click',()=>void command('teach_exit'));
-  el('hardwareTeachReplay').addEventListener('click',event=>{
-    if (event.currentTarget.disabled) return;
-    if (state.teachReplay?.active) stopHardware();
-    else {
-      window.dispatchEvent(new Event('hardware-stop'));
-      void command('teach_replay');
-    }
-  });
   el('hardwareRun').addEventListener('click',()=>{
+    if (['keyboard','gamepad','teleop'].includes(mode())) return;
     const inputs = mode()==='angles'?fields:xyzFields;
-    if(inputs.some(f=>f.value===''||!Number.isFinite(f.valueAsNumber)||!f.checkValidity())){operationError=mode()==='angles'?'请按各关节输入框的限位填写目标角度。':'请填写有效目标数值。';render();return;}
+    if(inputs.some(f=>f.value===''||!Number.isFinite(f.valueAsNumber)||!f.checkValidity())){operationError=mode()==='angles'?`目标角度范围：${limitSummary}。`:'请填写有效目标数值。';render();return;}
     if(mode()==='angles')void command('run',{angles:fields.map(f=>f.valueAsNumber),speed_deg_s:Number(el('hardwareSpeed').value)});
-    else void command('run_xyz',{target_xyz_mm:xyzFields.map(f=>f.valueAsNumber),speed_mm_s:Number(el('hardwareSpeed').value)});
+    else void command('run_xyz',{target_xyz_mm:xyzFields.map(f=>f.valueAsNumber),speed_mm_s:Number(el('hardwareSpeed').value),...(mode()==='drag'?{joint_speed_cap_deg_s:180}:{})});
   });
   function stopHardware() {
     window.dispatchEvent(new Event('hardware-stop'));
-    void command('stop');
+    void command(state.actRun ? 'act_stop' : 'stop');
   }
   el('hardwareStop').addEventListener('click',stopHardware);
   el('hardwareStandby').addEventListener('click',()=>{
     window.dispatchEvent(new Event('hardware-stop'));
-    el('hardwareMode').value='angles';window.dispatchEvent(new Event('hardware-mode-change'));
+    el('hardwareMode').value='angles';modeChanged();
+    syncSpeedRange();
     fields.forEach((field,i)=>{field.value=STANDBY_ANGLES[i];});
     void command('standby',{speed_deg_s:Number(el('hardwareSpeed').value)});
   });
   el('hardwareUseCurrent').addEventListener('click',fillCurrentXyz);
   el('hardwareMode').addEventListener('change',()=>{
-    const moving = state.running || state.planning || [...requests.values()].some(x => ['run','run_xyz','standby'].includes(x.op));
-    window.dispatchEvent(new Event('hardware-mode-change'));xyzSeeded=false;fillCurrentXyz();if(state.xyz_mm)xyzSeeded=true;operationError='';
+    const moving = state.running || state.planning || [...requests.values()].some(x => ['run','run_xyz','run_gamepad','standby'].includes(x.op));
+    modeChanged();xyzSeeded=false;fillCurrentXyz();if(state.xyz_mm)xyzSeeded=true;operationError='';
     if(moving)void command('stop');render();
   });
-  el('hardwareSpeed').addEventListener('input',render);
-  setInterval(()=>{render();if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({op:'heartbeat'}));},500);
+  el('hardwareSpeed').addEventListener('input',()=>{
+    if(mode()==='gamepad')gamepadSpeed=Number(el('hardwareSpeed').value);
+    render();
+  });
+  el('hardwarePidRead').addEventListener('click',()=>void command('pid_read'));
+  el('hardwarePidApply').addEventListener('click',()=>{
+    const values=Object.fromEntries(['P','I','D'].map(key=>[key,pidFields[key].valueAsNumber]));
+    if(Object.entries(values).some(([key,value])=>pidFields[key].value===''||!Number.isInteger(value)||value<0||value>254)){
+      pidMessage='P、I、D必须填写0～254的整数。';render();return;
+    }
+    window.dispatchEvent(new Event('hardware-stop'));void command('pid_set',values);
+  });
+  el('hardwarePidRestore').addEventListener('click',()=>{window.dispatchEvent(new Event('hardware-stop'));void command('pid_restore');});
+  for(const speed of DRAG_SPEED_PRESETS)el(`hardwareDragSpeed${speed}`).addEventListener('click',()=>{
+    dragSpeed=speed;el('hardwareSpeed').value=String(speed);render();
+  });
+  setInterval(()=>{
+    render();
+    if (state.connected && lastStateAt && Date.now()-lastStateAt>2000 && socket?.readyState===WebSocket.OPEN) {
+      socket.close();
+      return;
+    }
+    heartbeat();
+  },500);
   open();
 }

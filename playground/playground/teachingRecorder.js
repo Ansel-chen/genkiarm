@@ -39,14 +39,20 @@ export async function startTeachingRecorder({
   root = defaultRoot,
   python = '/usr/bin/python3',
   testSource = false,
+  mode = 'hand',
+  task,
 } = {}) {
-  mkdirSync(root, {recursive:true});
-  const directory = mkdtempSync(join(root, 'episode-'));
+  const destination = mode === 'teleop' ? join(root, 'teleop') : root;
+  const requestedFps = mode === 'teleop' ? 30 : 10;
+  let captureFps = null;
+  mkdirSync(destination, {recursive:true});
+  const directory = mkdtempSync(join(destination, 'episode-'));
   const cameraScript = fileURLToPath(new URL('./python/teaching_camera.py', import.meta.url));
-  const child = spawn(python, [cameraScript, directory, ...(testSource ? ['--test-source'] : [])], {
+  const child = spawn(python, [cameraScript, directory, '--fps', String(requestedFps), ...(testSource ? ['--test-source'] : [])], {
     stdio:['ignore','pipe','pipe'],
   });
   let stderr = '', cameraExit, count = 0, cameraPairs = 0;
+  let firstSampleAt, lastSampleAt;
   child.stderr.on('data', data => { stderr = (stderr+data).slice(-1200); });
   const ended = new Promise(resolve => {
     child.once('error', error => { cameraExit = error.message; resolve(); });
@@ -59,13 +65,23 @@ export async function startTeachingRecorder({
     const force = setTimeout(() => child.kill('SIGKILL'), 1500);
     await ended;
     clearTimeout(force);
-    const error = reason || cameraFailed || cameraExit ||
+    let error = reason || cameraFailed || cameraExit ||
       (count < 2 ? '关节样本不足' : cameraPairs < 2 ? '双相机样本不足' : '');
+    if (!error && !discarded && mode === 'teleop') {
+      const cameraLog = readFileSync(join(directory, 'camera.jsonl'), 'utf8').trim().split('\n');
+      const paired = cameraLog.filter(line => {
+        const at = JSON.parse(line).timestamp_ms;
+        return at >= firstSampleAt && at <= lastSampleAt;
+      });
+      if (paired.length < 3) error = '有从臂目标的同步画面少于三对';
+    }
     writeFileSync(join(directory,'episode.json'), JSON.stringify({
-      version:2, cameras:['front','wrist'], complete:!discarded && !error, discarded, joint_samples:count,
+      version:mode === 'teleop' ? 3 : 2, ...(mode === 'teleop' ? {mode, task, fps: captureFps} : {}),
+      cameras:['front','wrist'], complete:!discarded && !error, discarded, joint_samples:count,
       camera_pairs:cameraPairs, error,
     }, null, 2));
-    return {name:basename(directory), directory, count, discarded, error};
+    return {name:basename(directory), directory, count, discarded, error,
+      ...(mode === 'teleop' ? {fps: captureFps} : {})};
   }
 
   const lines = createInterface({input:child.stdout});
@@ -78,12 +94,13 @@ export async function startTeachingRecorder({
       if (/^frames\/front\/\d+\.jpg$/.test(pair?.front) &&
           /^frames\/wrist\/\d+\.jpg$/.test(pair?.wrist)) {
         latest = {front:pair.front, wrist:pair.wrist};
+        captureFps = pair.fps;
         cameraPairs++;
         resolve(true);
       }
     })),
     ended.then(() => false),
-    new Promise(resolve => { timeout=setTimeout(() => resolve(false), 6000); }),
+    new Promise(resolve => { timeout=setTimeout(() => resolve(false), 9000); }),
   ]);
   clearTimeout(timeout);
   if (!ready) {
@@ -95,16 +112,24 @@ export async function startTeachingRecorder({
 
   return {
     get frames() { return latest; },
+    get fps() { return captureFps; },
+    get error() { return cameraExit === undefined ? null : cameraExit || '摄像头提前关闭'; },
     preview(view, frame = null) {
       const name = frame ?? latest?.[view];
       if (!name?.startsWith(`frames/${view}/`) || !/^frames\/(front|wrist)\/\d+\.jpg$/.test(name)) return null;
       return readFileSync(join(directory,name));
     },
-    add(timestampMs,samples,angles) {
+    add(timestampMs,samples,angles,action) {
       if (cameraExit !== undefined) throw new Error(cameraExit || '摄像头提前关闭');
+      if (mode === 'teleop' && (!Array.isArray(action) || action.length !== 6 || !action.every(Number.isFinite))) {
+        throw new Error('缺少从臂已确认的六轴目标');
+      }
       appendFileSync(join(directory,'joints.jsonl'),JSON.stringify({
         timestamp_ms:timestampMs, angle_deg:angles, position_raw:samples.map(sample=>sample.position),
+        ...(mode === 'teleop' ? {action_deg:action} : {}),
       })+'\n');
+      firstSampleAt ??= timestampMs;
+      lastSampleAt = timestampMs;
       count++;
       return count;
     },

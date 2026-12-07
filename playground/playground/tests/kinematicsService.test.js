@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createKinematicsService } from '../kinematicsService.js';
+import { JOINT_LIMITS } from '../hardwarePolicy.js';
 
 test('常驻 Python 正解支持并发请求、亚 0.1° 角度与错误后继续计算', async t => {
   const service = createKinematicsService();
@@ -53,8 +54,43 @@ test('hardware FK keeps out-of-limit measured poses, while IK targets obey appli
   const service=createKinematicsService();t.after(()=>service.close());const angles=[0,97,-100,-101,-9,.6];
   const actual=await service.calculate(angles,{hardware:true});assert.ok(actual.xyz_mm.every(Number.isFinite));
   await assert.rejects(service.inverse(actual.xyz_mm,angles,true,{hardware:true,continuous:true}),/限位/);
-  const solution=await service.inverse([100,50,350],[0,0,0,0,0,.6],true,{hardware:true,continuous:true});
-  assert.equal(solution.success,true);assert.ok(solution.error<=.1);assert.ok(Math.abs(solution.angles_deg[5]-.6)<1e-8);
-  assert.ok(solution.angles_deg.slice(0,5).every(v=>v>=-90&&v<=90));
+  const solution=await service.inverse([100,50,350],[0,0,0,0,0,-.6],true,{hardware:true,continuous:true});
+  assert.equal(solution.success,true);assert.ok(solution.error<=.1);assert.ok(Math.abs(solution.angles_deg[5]+.6)<1e-8);
+  assert.ok(solution.angles_deg.every((v,i)=>v>=JOINT_LIMITS[i][0]&&v<=JOINT_LIMITS[i][1]));
+  await assert.rejects(service.inverse(actual.xyz_mm,[0,0,0,0,0,-1.01],true,{hardware:true}),/限位/);
   await assert.rejects(service.inverse(actual.xyz_mm,[0,0,0,0,0,91],true,{hardware:true}),/限位/);
+});
+
+test('hardware IK accepts the standby feedback slightly beyond 90 degrees within the configured limits',async t=>{
+  const service=createKinematicsService();t.after(()=>service.close());
+  const angles=[0,91.14,-90.44,-89.91,0,0];
+  const actual=await service.calculate(angles,{hardware:true});
+  const target=[...actual.xyz_mm];target[0]+=1;
+  const solution=await service.inverse(target,angles,true,{hardware:true,continuous:true});
+  assert.equal(solution.success,true);assert.ok(solution.error<=.1);
+  assert.ok(solution.angles_deg.every((v,i)=>v>=JOINT_LIMITS[i][0]&&v<=JOINT_LIMITS[i][1]));assert.equal(solution.angles_deg[5],0);
+});
+
+test('gamepad steps from the measured standby pose stay bounded and reverse away from a limit',async t=>{
+  const service=createKinematicsService();t.after(()=>service.close());
+  const start=[-.087890625,91.318359375,-90.087890625,-90.615234375,-.09765625,-.17578125];
+  const {xyz_mm:anchor}=await service.calculate(start,{hardware:true});
+  for(const [axis, sign] of [[0,1],[0,-1],[1,1],[1,-1],[2,1],[2,-1]]){
+    const delta=[0,0,0];delta[axis]=sign*1.2;
+    let q=start, last=anchor, steps=0, limited=false;
+    for(;steps<(axis===0&&sign===1?140:45);steps++){
+      const move=await service.gamepadStep(q,delta,anchor);
+      if(move.limited){limited=true;break;}
+      assert.ok(move.xyz_mm[axis]*sign>last[axis]*sign);
+      assert.ok(Math.hypot(...move.xyz_mm.map((v,i)=>i===axis?0:v-anchor[i]))<=.751);
+      assert.ok(move.angles_deg.slice(0,5).every((angle,i)=>Math.abs(angle-q[i])<1.25&&angle>=JOINT_LIMITS[i][0]&&angle<=JOINT_LIMITS[i][1]));
+      assert.equal(move.angles_deg[5],start[5]);
+      q=move.angles_deg;last=move.xyz_mm;
+    }
+    assert.ok(steps>20);
+    if(axis===0&&sign===1)assert.equal(limited,true);
+    const reverse=await service.gamepadStep(q,delta.map(value=>-value));
+    assert.equal(reverse.limited,false);
+    assert.ok(reverse.xyz_mm[axis]*sign<last[axis]*sign);
+  }
 });

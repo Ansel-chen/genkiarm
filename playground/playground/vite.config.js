@@ -9,6 +9,12 @@ function configureServoServer(server) {
 }
 
 export default defineConfig({
+  server: {
+    watch: {
+      // Episode images and LeRobot datasets are runtime data, not frontend sources.
+      ignored: ['**/teaching_recordings/**'],
+    },
+  },
   plugins: [{
     name: 'servo-websocket',
     configureServer: configureServoServer,

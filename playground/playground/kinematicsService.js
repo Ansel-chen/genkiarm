@@ -68,6 +68,7 @@ export function createKinematicsService({ python = process.env.KINEMATICS_PYTHON
   return {
     calculate: (angles, { hardware = false } = {}) => request('position', { angles, hardware }),
     inverse: (target, angles, keepGripper = true, { hardware = false, continuous = false } = {}) => request('inverse', { target_xyz_mm: target, angles, keep_gripper: keepGripper, hardware, continuous }),
+    gamepadStep: (angles, deltaMm, lineXyz) => request('gamepad_step', { angles, delta_mm: deltaMm, line_xyz_mm: lineXyz }),
     fixedTip: (angles, motion = 'arm') => request('fixed_tip', { angles, motion }),
     close() {
       closed = true;

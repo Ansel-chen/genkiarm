@@ -20,20 +20,29 @@ class FakeGroup:
 class FakeServo:
     def __init__(self):
         self.positions={i:2048+i for i in range(1,7)};self.goals={i:100 for i in range(1,7)}
-        self.speeds={};self.torque={i:0 for i in range(1,7)};self.events=[];self.groupSyncWrite=FakeGroup(self);self.corrupt=0;self.bad_id=None;self.voltage=69
+        self.speeds={};self.accelerations={};self.torque={i:0 for i in range(1,7)};self.events=[];self.groupSyncWrite=FakeGroup(self);self.corrupt=0;self.bad_id=None;self.voltage=69
         self.alarms={};self.register_status={};self.reads=[];self.short=False;self.ignore_goals=False
+        self.pid={i:dict(P=32,I=0,D=32) for i in range(1,7)};self.locks={i:1 for i in range(1,7)};self.modes={i:0 for i in range(1,7)};self.moving={};self.pid_lost_reply=None;self.pid_ignore_id=None
     def readTxRx(self,sid,address,count):
         self.reads.append((sid,address,count))
         if self.corrupt:self.corrupt-=1;return [],-7,0
         if sid==self.bad_id:return [],-7,0
         if self.short:return [],0,self.alarms.get(sid,0)
+        if address==21 and count in (3,13):
+            gains=self.pid[sid];d=[gains['P'],gains['D'],gains['I']]+[0]*(count-3)
+            if count==13:d[12]=self.modes[sid]
+            return d,0,self.alarms.get(sid,0)
+        if address==55 and count==1:return [self.locks[sid]],0,self.alarms.get(sid,0)
         if address==0 and count==40:
             d=[0]*40;d[5]=sid;d[16]=232;d[17]=3;d[18]=4;d[31]=100
+            d[21]=self.pid[sid]['P'];d[22]=self.pid[sid]['D'];d[23]=self.pid[sid]['I']
             return d,0,self.alarms.get(sid,0)
         if address==42:return [self.goals[sid]&255,self.goals[sid]>>8],0,self.alarms.get(sid,0)
+        if address==40 and count==1:return [self.torque[sid]],0,self.alarms.get(sid,0)
         assert address==40 and count==31
         d=[0]*31;d[0]=self.torque[sid];d[16]=self.positions[sid]&255;d[17]=self.positions[sid]>>8;d[22]=self.voltage;d[23]=30
         d[25]=self.register_status.get(sid,0)
+        d[15]=self.locks[sid];d[26]=self.moving.get(sid,0)
         return d,0,self.alarms.get(sid,0)
     def ping(self,sid):return 777,0,self.alarms.get(sid,0)
     def write1ByteTxRx(self,sid,address,value):
@@ -41,16 +50,45 @@ class FakeServo:
         if address==40:self.torque[sid]=value
         return 0,0
     def write2ByteTxRx(self,sid,address,value):self.events.append(('write2',sid,address,value));return 0,0
+    def writeTxRx(self,sid,address,count,data):
+        assert address==21 and count==3
+        self.events.append(('pid_write',sid,tuple(data)))
+        if sid!=self.pid_ignore_id:self.pid[sid]=dict(P=data[0],D=data[1],I=data[2])
+        return (-7 if sid==self.pid_lost_reply else 0),self.alarms.get(sid,0)
     def SyncWritePosEx(self,sid,position,speed,acc):
-        assert speed>0 and acc>0
+        assert speed>=0 and acc>=0
         self.speeds[sid]=speed
+        self.accelerations[sid]=acc
         self.groupSyncWrite.params[sid]=position
         return True
 class WorkerTests(unittest.TestCase):
     def setUp(self):
         worker.port=object();worker.servo=self.servo=FakeServo();worker.max_torque={i:1000 for i in range(1,7)};worker.speed_scales={i:.0876 for i in range(1,7)};worker.prepared=set()
+        worker.pid_baseline={i:dict(gains) for i,gains in self.servo.pid.items()}
+        worker.teaching=False
     def test_reads_never_write(self):
         data=worker.handle({'op':'read'});self.assertEqual(len(data),6);self.assertEqual(self.servo.events,[])
+    def test_teaching_releases_all_axes_and_blocks_every_position_write(self):
+        self.servo.torque.update({sid:1 for sid in range(1,7)})
+        worker.handle({'op':'teach_release'})
+        self.assertEqual(self.servo.events,[('write1',sid,40,0) for sid in range(1,7)])
+        self.servo.positions[6]=2200
+        self.assertEqual(worker.handle({'op':'read'})[5]['position'],2200)
+        for op in ('run','stop','pid_set','pid_restore'):
+            with self.assertRaisesRegex(RuntimeError,'示教模式'):
+                worker.handle({'op':op})
+        worker.handle({'op':'teach_exit'})
+        self.assertEqual(len(self.servo.events),6)
+        self.assertFalse(any(self.servo.torque.values()))
+    def test_teaching_latches_even_if_one_release_cannot_be_verified(self):
+        self.servo.torque.update({sid:1 for sid in range(1,7)})
+        self.servo.bad_id=2
+        with self.assertRaisesRegex(RuntimeError,'扭矩未全部确认'):
+            worker.handle({'op':'teach_release'})
+        self.assertEqual(self.servo.torque[2],1)
+        self.assertTrue(all(self.servo.torque[sid]==0 for sid in (1,3,4,5,6)))
+        with self.assertRaisesRegex(RuntimeError,'示教模式'):
+            worker.handle({'op':'run'})
     def test_run_preloads_live_pose_then_explicitly_enables_and_sends_arbitrary_pose(self):
         target=[1536,2389,1365,1877,2276,2162]
         worker.handle({'op':'run','args':{'positions':target}})
@@ -90,6 +128,16 @@ class WorkerTests(unittest.TestCase):
     def test_invalid_speed_cannot_write_motion(self):
         with self.assertRaises(ValueError):worker.run_pose([2048]*6,[0]*6)
         self.assertEqual(self.servo.events,[])
+    def test_act_targets_use_native_maximum_speed_and_acceleration_without_step_limiting(self):
+        target=[40,-20,35,-30,15,12]
+        result=worker.run_act_target(target)
+        self.assertEqual(result['angles'],target)
+        self.assertEqual(self.servo.groupSyncWrite.params,{})
+        syncs=[event for event in self.servo.events if event[0]=='sync']
+        expected={sid:round(2048+(target[sid-1]+worker.POLICY['zeroOffsetsDeg'][sid-1])*worker.POLICY['directions'][sid-1]*4096/360) for sid in range(1,7)}
+        self.assertEqual(syncs[-1][1],expected)
+        self.assertEqual(self.servo.speeds,{sid:0 for sid in range(1,7)})
+        self.assertEqual(self.servo.accelerations,{sid:0 for sid in range(1,7)})
     def test_eeprom_writes_remain_forbidden(self):
         with self.assertRaises(ValueError):worker.write(1,5,2)
         self.assertEqual(self.servo.events,[])
@@ -150,4 +198,92 @@ class WorkerTests(unittest.TestCase):
                 samples=worker.handle({'op':'read'})
                 self.assertEqual(samples[2]['status'],32);self.assertEqual(self.servo.events,[])
                 worker.handle({'op':'disconnect'})
+    def test_pid_read_is_read_only_and_keeps_interface_order_P_I_D(self):
+        self.servo.pid[4]=dict(P=24,I=3,D=40)
+        data=worker.handle({'op':'pid_read'})
+        self.assertEqual(data['rows'][3],dict(id=4,P=24,I=3,D=40,mode=0,lock=1,alarm=0))
+        self.assertEqual(self.servo.events,[])
+    def test_apply_all_pid_uses_one_P_D_I_packet_per_joint_and_never_unlocks_eeprom_or_moves(self):
+        result=worker.handle({'op':'pid_set','args':dict(P=24,I=2,D=40)})
+        self.assertTrue(result['verified']);self.assertEqual(result['attempted_ids'],[1,2,3,4,5,6])
+        self.assertEqual(self.servo.events,[('pid_write',sid,(24,40,2)) for sid in range(1,7)])
+        self.assertTrue(all(value==1 for value in self.servo.locks.values()))
+        self.assertEqual(worker.pid_baseline[4],dict(P=32,I=0,D=32))
+        self.servo.events.clear();worker.change_pid(dict(P=24,I=2,D=40));self.assertEqual(self.servo.events,[])
+    def test_pid_restore_uses_each_joint_connection_baseline_including_previous_manual_changes(self):
+        worker.pid_baseline[4]['I']=32
+        worker.change_pid(dict(P=24,I=2,D=40));result=worker.handle({'op':'pid_restore'})
+        self.assertTrue(result['verified']);self.assertEqual(self.servo.pid,worker.pid_baseline)
+        self.assertEqual(self.servo.pid[4]['I'],32);self.assertEqual(self.servo.pid[3]['I'],0)
+    def test_invalid_pid_never_writes(self):
+        for values in [dict(P=32,I=-1,D=32),dict(P=255,I=0,D=32),dict(P=32,I=True,D=32),dict(P=32,I=0.5,D=32),dict(P='32',I=0,D=32),dict(P=32,I=0,D=32,id=4)]:
+            with self.assertRaises(ValueError):worker.change_pid(values)
+        self.assertEqual(self.servo.events,[])
+    def test_all_joints_preflight_before_first_pid_write(self):
+        for mapping,bad in [(self.servo.locks,0),(self.servo.modes,1),(self.servo.moving,1),(self.servo.alarms,32)]:
+            previous=mapping.get(6,0);mapping[6]=bad
+            with self.assertRaises(RuntimeError):worker.change_pid(dict(P=24,I=2,D=40))
+            mapping[6]=previous
+        self.assertEqual(self.servo.events,[])
+    def test_lost_pid_write_reply_stops_batch_and_reports_partial_actual_values_without_retry(self):
+        self.servo.pid_lost_reply=3
+        result=worker.change_pid(dict(P=24,I=2,D=40))
+        self.assertFalse(result['verified']);self.assertEqual(result['attempted_ids'],[1,2,3]);self.assertTrue(result['errors'])
+        self.assertEqual(result['rows'][2]['I'],2);self.assertEqual(result['rows'][3]['I'],0)
+        self.assertEqual(len(self.servo.events),3)
+    def test_ignored_pid_write_is_not_reported_successful(self):
+        self.servo.pid_ignore_id=4
+        result=worker.change_pid(dict(P=24,I=2,D=40))
+        self.assertFalse(result['verified']);self.assertEqual(result['rows'][3]['I'],0)
+        self.assertEqual(result['attempted_ids'],[1,2,3,4])
+    def test_pid_restore_can_recover_gains_while_alarm_remains_without_clearing_protection(self):
+        self.servo.pid[4]['I']=32;self.servo.alarms[4]=32;self.servo.moving[4]=1
+        result=worker.change_pid(restore=True)
+        self.assertTrue(result['verified']);self.assertEqual(self.servo.pid[4]['I'],0)
+        self.assertEqual(result['rows'][3]['alarm'],32)
+        self.assertEqual(self.servo.events,[('pid_write',4,(32,32,0))])
 if __name__=='__main__':unittest.main()
+
+class TeleopProfileTests(unittest.TestCase):
+    def setUp(self):
+        worker.servo_phases = {sid: 12 for sid in range(1, 7)}
+
+    def _run(self, phase, maximum_speed=68, readback_speed=0):
+        written = {}
+        class FakeGroup:
+            def __init__(self, servo, address, size):
+                self.address = address
+            def addParam(self, sid, data):
+                written.setdefault(self.address, {})[sid] = list(data)
+                return True
+            def txPacket(self):
+                return 0
+            def clearParam(self):
+                pass
+        def fake_read(sid, address, count, allow_alarm=False):
+            if address == 84:
+                return [maximum_speed]
+            if address == 41:
+                return [0]
+            if address == 46:
+                return [readback_speed & 255, readback_speed >> 8]
+            raise AssertionError(address)
+        worker.servo_phases = {sid: phase for sid in range(1, 7)}
+        with patch.object(worker, 'GroupSyncWrite', FakeGroup), patch.object(worker, 'read', fake_read):
+            applied = worker.prepare_teleop_motion_profile([{'id': sid} for sid in range(1, 7)])
+        return written, applied
+
+    def test_phase_bit3_requests_zero_speed_and_verifies_readback(self):
+        written, applied = self._run(phase=12)
+        self.assertEqual(written[41], {sid: [0] for sid in range(1, 7)})
+        self.assertEqual(written[46], {sid: [0, 0] for sid in range(1, 7)})
+        self.assertTrue(all(row['goal_speed'] == 0 and row['acceleration'] == 0 for row in applied))
+
+    def test_without_phase_bit3_falls_back_to_maximum_speed_limit(self):
+        written, applied = self._run(phase=4, maximum_speed=68, readback_speed=68)
+        self.assertEqual(written[46], {sid: [68, 0] for sid in range(1, 7)})
+        self.assertTrue(all(row['goal_speed'] == 68 for row in applied))
+
+    def test_readback_mismatch_is_reported_instead_of_silently_slow_teleop(self):
+        with self.assertRaisesRegex(RuntimeError, '速度/加速度未生效'):
+            self._run(phase=12, readback_speed=228)

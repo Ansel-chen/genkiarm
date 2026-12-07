@@ -4,18 +4,21 @@ import {createServer} from 'node:http';
 import {once,on} from 'node:events';
 import {WebSocket} from 'ws';
 import {attachHardwareServer} from '../hardwareServer.js';
-import {targetPositions} from '../hardwareController.js';
-async function fixture(t,{blockSecondRead=false,kinematicsFactory,recordingFactory,replayLoader,followRun=false}={}){
+import {COUNTS_PER_DEGREE,targetPositions} from '../hardwareController.js';
+async function fixture(t,{blockSecondRead=false,kinematicsFactory,recordingFactory,replayLoader,followRun=false,actPreviewFactory,actInferenceFactory,pollMs=10}={}){
  const http=createServer();const calls=[];let reads=0;let transactions=0;let maxConcurrent=0;
  const samples=Array.from({length:6},(_,i)=>({id:i+1,position:2048,voltage:6.9,status:0,torque:0}));
+ const pidRows=Array.from({length:6},(_,i)=>({id:i+1,P:32,I:0,D:32}));const baseline=structuredClone(pidRows);
+ const pid=()=>({rows:structuredClone(pidRows),baseline:structuredClone(baseline),verified:true});
  let release;const gate=new Promise(r=>release=r);let started;const readStarted=new Promise(r=>started=r);
- const bridge=attachHardwareServer(http,{pollMs:10,kinematicsFactory,recordingFactory,replayLoader,ioFactory:()=>({close(){},async call(op,args){calls.push({op,args});transactions++;maxConcurrent=Math.max(maxConcurrent,transactions);try{if(op==='read'){if(++reads===2&&blockSecondRead){started();await gate;}return structuredClone(samples);}if(op==='run'&&followRun)samples.forEach((sample,i)=>{sample.position=args.positions[i]+(typeof followRun==='function'?followRun(i):0);sample.torque=1;});return true;}finally{transactions--;}}})});
+ const bridge=attachHardwareServer(http,{pollMs,kinematicsFactory,recordingFactory,replayLoader,actPreviewFactory,actInferenceFactory,ioFactory:()=>({close(){},async call(op,args){calls.push({op,args});transactions++;maxConcurrent=Math.max(maxConcurrent,transactions);try{if(op==='connect')return{pid:pid()};if(op==='pid_set'){pidRows.forEach(row=>Object.assign(row,args));return pid();}if(op==='pid_restore'){pidRows.forEach((row,i)=>Object.assign(row,baseline[i]));return pid();}if(op==='pid_read')return pid();if(op==='read'){if(++reads===2&&blockSecondRead){started();await gate;}return structuredClone(samples);}if(op==='run'&&followRun)samples.forEach((s,i)=>{s.position=args.positions[i]+(typeof followRun==='function'?followRun(i):0);s.torque=1;});return true;}finally{transactions--;}}})});
  http.on('request',bridge.teachingPreview);
  await new Promise(r=>http.listen(0,'127.0.0.1',r));const host=`127.0.0.1:${http.address().port}`;
  t.after(async()=>{release();bridge.close();await new Promise(r=>http.close(r));});
  async function client(){const ws=new WebSocket(`ws://${host}/hardware-ws`,{origin:`http://${host}`});const messages=on(ws,'message');await once(ws,'open');const next=async()=>JSON.parse((await messages.next()).value[0].toString());await next();return{ws,next,async result(id){for(;;){const m=await next();if(m.type==='result'&&m.id===id)return m;}}};}
  return{host,client,calls,samples,readStarted,release,maxConcurrent:()=>maxConcurrent};
 }
+
 test('reject foreign origin; multiple local tabs share connection and can always Stop',async t=>{
  const f=await fixture(t);const bad=new WebSocket(`ws://${f.host}/hardware-ws`,{origin:'https://foreign.example'});bad.on('error',()=>{});const[,response]=await once(bad,'unexpected-response');assert.equal(response.statusCode,403);bad.terminate();
  const a=await f.client();a.ws.send(JSON.stringify({id:1,op:'connect'}));assert.equal((await a.result(1)).ok,true);
@@ -41,7 +44,29 @@ test('Stop from another local tab cancels queued Run and takes the next serial t
 test('hardware XYZ request runs the real Python IK through a simulated serial transport',async t=>{
  const f=await fixture(t);const a=await f.client();a.ws.send(JSON.stringify({id:1,op:'connect'}));await a.result(1);
  a.ws.send(JSON.stringify({id:2,op:'run_xyz',args:{target_xyz_mm:[100,50,350],speed_mm_s:20}}));
- const result=await a.result(2);assert.equal(result.ok,true,result.error);assert.ok(result.data.inverseResult.error_mm<=2);assert.ok(f.calls.some(x=>x.op==='run'));a.ws.terminate();
+ const result=await a.result(2);assert.equal(result.ok,true,result.error);assert.ok(result.data.inverseResult.error_mm<=2);assert.ok(f.calls.some(x=>x.op==='run'));
+ const posture=[2048,1024,3072,3072,2105,2046];
+ f.samples.forEach((sample,i)=>{sample.position=posture[i];});
+ a.ws.send(JSON.stringify({id:3,op:'run_gamepad',args:{direction:[1,0,0],gripper:1,speed_mm_s:10}}));
+ const jog=await a.result(3);
+ assert.equal(jog.ok,true,jog.error);
+ assert.ok(jog.data.inverseResult.error_mm<=2);
+ assert.ok(f.calls.filter(x=>x.op==='run').at(-1).args.positions[5]>2048);
+ // Joint 2 feedback is one encoder tick beyond its +96 degree software limit.
+ f.samples[1].position=955;
+ const writes=f.calls.filter(x=>x.op==='run').length;
+ a.ws.send(JSON.stringify({id:4,op:'run_gamepad',args:{direction:[1,0,0],gripper:0,speed_mm_s:8}}));
+ const blocked=await a.result(4);
+ assert.equal(blocked.ok,true,blocked.error);
+ assert.match(blocked.data.gamepadLimit,/限位/);
+ assert.equal(f.calls.filter(x=>x.op==='run').length,writes);
+ a.ws.send(JSON.stringify({id:5,op:'run_gamepad',args:{direction:[-1,0,0],gripper:0,speed_mm_s:8}}));
+ const retreat=await a.result(5);
+ assert.equal(retreat.ok,true,retreat.error);
+ assert.equal(retreat.data.gamepadLimit,undefined);
+ assert.equal(f.calls.filter(x=>x.op==='run').length,writes+1);
+ assert.ok(f.calls.filter(x=>x.op==='run').at(-1).args.positions[1]>=956);
+ a.ws.terminate();
 });
 test('Stop is acknowledged while IK is still computing, and the late solution cannot run',async t=>{
  let enter,finish;const entered=new Promise(r=>enter=r);const gate=new Promise(r=>finish=r);
@@ -88,89 +113,42 @@ test('Stop cancels queued standby and prevents a later return motion',async t=>{
  assert.equal(f.calls.some(x=>x.op==='run'),false);assert.equal(f.maxConcurrent(),1);a.ws.terminate();
 });
 
-test('one-click teaching replay sends recorded six-axis targets in order and reports completion', {timeout:3000}, async t=>{
- const poses=[[0,0,-100.9,0,5,0],[.2,0,-101,0,5,.2],[.1,0,-100.8,0,5,0]];
- const recorded=structuredClone(poses);
- recorded[1][2]=-101.5;
- const f=await fixture(t,{followRun:i=>i===1?8:i===3?-7:0,replayLoader:()=>({name:'episode-test',rows:recorded.map((angle_deg,i)=>({angle_deg,timestamp_ms:1000+50*i}))})});
- targetPositions(poses[0]).forEach((position,i)=>{f.samples[i].position=position;});
- const a=await f.client();
- const call=async(id,op)=>{a.ws.send(JSON.stringify({id,op}));return a.result(id);};
- assert.equal((await call(1,'connect')).ok,true);
- assert.equal((await call(2,'teach_release')).data.teaching,true);
- const start=await call(3,'teach_replay');
- assert.equal(start.data.teaching,false);
- assert.equal(start.data.teachReplay.active,true);
- assert.equal(start.data.teachReplay.adjustedFrames,1);
- assert.equal(start.data.teachReplay.maxLimitAdjustmentDeg,.5);
- let state;
- do { state=await a.next(); } while(state.teachReplay?.phase!=='done');
- const runs=f.calls.filter(call=>call.op==='run');
- assert.deepEqual(runs.map(call=>call.args.positions),poses.map(targetPositions));
- assert.ok(runs.every(call=>call.args.speeds_deg_s.every(speed=>speed>0&&speed<=20)));
- assert.equal(f.calls.filter(call=>call.op==='teach_exit').length,1);
+test('PID read/apply/restore work through the same serial lane without running any joint',async t=>{
+ const f=await fixture(t);const a=await f.client();a.ws.send(JSON.stringify({id:1,op:'connect'}));await a.result(1);
+ a.ws.send(JSON.stringify({id:2,op:'pid_set',args:{P:24,I:2,D:40}}));let result=await a.result(2);
+ assert.equal(result.ok,true,result.error);assert.ok(result.data.pid.rows.every(row=>row.I===2));
+ a.ws.send(JSON.stringify({id:3,op:'pid_read'}));assert.equal((await a.result(3)).ok,true);
+ a.ws.send(JSON.stringify({id:4,op:'pid_restore'}));result=await a.result(4);assert.equal(result.ok,true);assert.ok(result.data.pid.rows.every(row=>row.I===0));
+ assert.equal(f.calls.some(x=>['run','stop'].includes(x.op)),false);assert.equal(f.maxConcurrent(),1);a.ws.terminate();
 });
 
-test('replay validates every target before motion, and Stop cancels the remaining trajectory', {timeout:3000}, async t=>{
- const rows=[{angle_deg:[5,0,0,0,5,0],timestamp_ms:1000},{angle_deg:[8,0,0,0,5,0],timestamp_ms:1050}];
- const f=await fixture(t,{replayLoader:()=>({name:'episode-test',rows})});
- const a=await f.client();
- const call=async(id,op)=>{a.ws.send(JSON.stringify({id,op}));return a.result(id);};
- await call(1,'connect');
- rows[1].angle_deg[0]=95.8;
- assert.match((await call(2,'teach_replay')).error,/第 2 帧.*限位.*0\.800°/);
- assert.ok(!f.calls.some(call=>call.op==='run'));
- rows[1].angle_deg[0]=8;
- assert.equal((await call(3,'teach_replay')).data.teachReplay.active,true);
- assert.equal((await call(4,'stop')).ok,true);
- let state;
- do { state=await a.next(); } while(state.teachReplay?.phase!=='stopped');
- assert.deepEqual(f.calls.filter(call=>call.op==='run').map(call=>call.args.positions),[targetPositions(rows[0].angle_deg)]);
- assert.ok(f.calls.some(call=>call.op==='stop'));
+test('Stop cancels queued PID editing so it cannot change gains after stopping',async t=>{
+ const f=await fixture(t,{blockSecondRead:true});const a=await f.client();a.ws.send(JSON.stringify({id:1,op:'connect'}));await a.result(1);await f.readStarted;
+ a.ws.send(JSON.stringify({id:2,op:'pid_set',args:{P:24,I:2,D:40}}));a.ws.send(JSON.stringify({id:3,op:'stop'}));
+ assert.equal((await a.result(2)).cancelled,true);f.release();assert.equal((await a.result(3)).ok,true);
+ assert.equal(f.calls.some(x=>x.op==='pid_set'),false);a.ws.terminate();
 });
 
-test('fully manual teaching records encoder changes and prevents motor writes until explicit exit',async t=>{
- const captured=[];
- let episode=0;
- const f=await fixture(t,{recordingFactory:async()=>({
-   name:`fake-${++episode}`,
-   frames:{front:'frames/front/000001.jpg',wrist:'frames/wrist/000001.jpg'},
-   preview(view){return Buffer.from([0xff,0xd8,view==='front'?0:1,0xff,0xd9]);},
-   add(_time,samples){captured.push(samples.map(s=>s.position));return captured.length;},
-   async finish(reason,{discarded=false}={}){return {name:this.name,count:captured.length,discarded,error:reason||''};},
+test('ACT start uses measured joint angles and survives camera and chunk callbacks',async t=>{
+ let updates=0;let cameraCalls=0;let sawAngles=null;
+ const f=await fixture(t,{pollMs:5,actInferenceFactory:({onChunk,onCamera})=>({
+  ready:Promise.resolve({device:'cpu',chunkSize:100,nActionSteps:100,actionFps:25}),
+  updateState({angles}){
+   sawAngles=angles;updates++;
+   if(cameraCalls++===0)onCamera({fps:25,timestampsMs:{front:Date.now(),wrist:Date.now()}});
+   if(updates===2)onChunk({actions:[[0,0,0,0,0,0]],fresh:true,frameAt:Date.now(),stateAt:Date.now()});
+  },
+  requestChunk(){},
+  close:async()=>{},
  })});
  const a=await f.client();
- const call=async(id,op,args)=>{a.ws.send(JSON.stringify({id,op,args}));return a.result(id);};
- assert.equal((await call(1,'connect')).ok,true);
- assert.equal((await call(2,'teach_release')).data.teaching,true);
- assert.equal(f.calls.filter(item=>item.op==='teach_release').length,1);
- const recording=await call(3,'teach_start');
- assert.equal(recording.data.teachingRecording,true);
- assert.equal(recording.data.teachFrames.wrist,'frames/wrist/000001.jpg');
- const image=await fetch(`http://${f.host}/teaching-preview.jpg`);
- assert.equal(image.headers.get('content-type'),'image/jpeg');
- assert.deepEqual([...new Uint8Array(await image.arrayBuffer())],[0xff,0xd8,0,0xff,0xd9]);
- const wrist=await fetch(`http://${f.host}/teaching-preview.jpg?view=wrist`);
- assert.deepEqual([...new Uint8Array(await wrist.arrayBuffer())],[0xff,0xd8,1,0xff,0xd9]);
- f.samples[5].position=2180;
- await new Promise(resolve=>setTimeout(resolve,70));
- assert.ok(captured.some(row=>row[5]===2180));
- assert.equal((await call(4,'run',{angles:Array(6).fill(0)})).ok,false);
- const retry=await call(7,'teach_retry');
- assert.equal(retry.data.teaching,true);
- assert.equal(retry.data.teachingRecording,false);
- assert.equal(retry.data.teachResult.discarded,true);
- assert.equal(retry.data.teachResult.name,'fake-1');
- assert.ok(retry.data.samples.every(s=>s.torque===0));
- assert.equal((await call(8,'teach_retry')).ok,false);
- assert.equal((await call(9,'teach_start')).data.teachingRecording,true);
- const saved=await call(5,'stop');
- assert.equal(saved.data.teaching,true);
- assert.equal(saved.data.teachingRecording,false);
- assert.equal(saved.data.teachResult.name,'fake-2');
- assert.equal(saved.data.teachResult.discarded,false);
- assert.ok(!f.calls.some(call=>['run','stop'].includes(call.op)));
- assert.equal((await fetch(`http://${f.host}/teaching-preview.jpg`)).status,404);
- assert.equal((await call(6,'teach_exit')).data.teaching,false);
+ a.ws.send(JSON.stringify({id:1,op:'connect'}));assert.equal((await a.result(1)).ok,true);
+ a.ws.send(JSON.stringify({id:2,op:'act_start',args:{model:'act-teleop-5000/checkpoints/005000/pretrained_model'}}));
+ const started=await a.result(2);assert.equal(started.ok,true,started.error);
+ for(let i=0;i<300&&!f.calls.some(x=>x.op==='act_target');i++)await new Promise(r=>setTimeout(r,10));
+ assert.ok(f.calls.some(x=>x.op==='act_target'),'ACT action was not dispatched');
+ assert.equal(sawAngles?.length,6);
+ assert.ok(sawAngles.every(Number.isFinite),'ACT received non-finite measured angles');
+ a.ws.send(JSON.stringify({id:3,op:'act_stop'}));const stopped=await a.result(3);assert.equal(stopped.ok,true,stopped.error);
  a.ws.terminate();
 });

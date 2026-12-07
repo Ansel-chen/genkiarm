@@ -31,6 +31,8 @@ import { setupTipPositionDisplay } from './tipPositionDisplay.js';
 import { setupInverseControls } from './inverseControls.js';
 import { setupEndEffectorControls } from './endEffectorControls.js';
 import { setupKeyboardCartesianControls } from './keyboardCartesianControls.js';
+import { setupGamepadCartesianControls } from './gamepadCartesianControls.js';
+import { setupDualArmView } from './dualArmView.js';
 
 // 声明为全局变量
 let scene, camera, renderer, controls;
@@ -41,6 +43,8 @@ let servoAngleControls;
 let servoWebSocketClient;
 let inverseControls;
 let cartesianKeyboard;
+let dualArmView;
+const cartesianGamepad = setupGamepadCartesianControls();
 
 init();
 render();
@@ -171,6 +175,8 @@ function init() {
       camera.position.copy(center).add(new Vector3(1, 0.65, 1).normalize().multiplyScalar(distance));
       controls.update();
 
+      dualArmView = setupDualArmView({ robot: window.robot, scene, ground, camera, controls });
+
       // Initialize keyboard controls
       servoAngleControls = setupServoAngleControls(window.robot, () => !isRealRobotConnected());
       keyboardUpdate = setupKeyboardControls(window.robot, () => {
@@ -236,6 +242,7 @@ function onResize() {
 
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  dualArmView?.resize();
 }
 
 function render(time = 0) {
@@ -246,11 +253,12 @@ function render(time = 0) {
     keyboardUpdate();
   }
   cartesianKeyboard?.update(time);
+  cartesianGamepad.update(time);
   servoAngleControls?.update(time);
   inverseControls?.update(time);
   servoWebSocketClient?.update(time);
   
-  renderer.render(scene, camera);
+  renderer.render(dualArmView?.isActive() ? dualArmView.comparison : scene, camera);
 }
 
 // 添加创建格子纹理的函数
