@@ -6,15 +6,21 @@ export function createActInference({ checkpoint, onChunk, onError, onCamera, fps
   const py = process.env.GENKI_ACT_PYTHON || '/home/chen/anaconda3/envs/LeRobot/bin/python';
   const script = fileURLToPath(new URL('./python/act_inference.py', import.meta.url));
   const cameraScript = fileURLToPath(new URL('./python/teaching_camera.py', import.meta.url));
-  let stop = false, cameraChild, policyChild, cameraReader, policyReader, firstError;
+  let stop = false, closing = null, cameraChild, policyChild, cameraReader, policyReader, firstError;
   let cameraClosed, policyClosed;
   let busy = false, requested = false, latestState, cameraPair, serial = 0;
+  let ready = false, epoch = 0, inFlight = null;
 
-  function fail(message) {
-    if (stop || firstError) return;
-    firstError = message;
-    onError(message);
-    void close();
+  function report(message, recoverable = false) {
+    if (stop) return;
+    if (!recoverable) {
+      if (firstError) return;
+      firstError = message;
+      onError(message, { recoverable: false });
+      void close();
+      return;
+    }
+    onError(message, { recoverable: true });
   }
   policyChild = spawn(py, ['-B','-u',script,checkpoint], {stdio:['pipe','pipe','pipe']});
   let stderr = '';
@@ -28,19 +34,32 @@ export function createActInference({ checkpoint, onChunk, onError, onCamera, fps
       clearTimeout(timer);
       callback(value);
     };
-    const timer=setTimeout(()=>finish(reject,new Error('ACT 模型加载超时')),90000);
+    const timer=setTimeout(()=>{const error=new Error('ACT 模型加载超时');finish(reject,error);report(error.message,false);},90000);
     policyReader.on('line',line=>{
       let message;try{message=JSON.parse(line)}catch{return}
-      if(message.ready){finish(resolve,message);return}
-      if(message.error){busy=false;const error=new Error(message.error);finish(reject,error);fail(error.message);return}
-      busy=false;
+      if(message.ready){ready=true;finish(resolve,message);return}
+      if(message.error){
+        const error=new Error(message.error);
+        if(!ready){finish(reject,error);report(error.message,false);return}
+        // A bad inference (stale timestamp, invalid state, limit) must stop the
+        // current run, but the loaded model and cameras stay warm for the next
+        // run. Only process exits and camera failures are fatal.
+        if(!inFlight || message.sequence===inFlight.sequence || message.sequence===undefined){
+          busy=false;inFlight=null;report(error.message,true);
+        }
+        return;
+      }
+      if(message.reset)return;
+      if(!inFlight || message.sequence!==inFlight.sequence)return;
+      const requestEpoch=inFlight.epoch;inFlight=null;busy=false;
+      if(requestEpoch!==epoch)return;
       if(Array.isArray(message.actions))onChunk({
         actions:message.actions,sequence:message.sequence,fresh:message.fresh===true,
         frameAt:message.frame_at,stateAt:message.state_at,
       });
     });
-    policyChild.once('error',error=>{finish(reject,error);fail(error.message)});
-    policyChild.once('close',code=>{if(!stop){const message=stderr.trim()||`ACT 推理进程退出 (${code})`;finish(reject,new Error(message));fail(message)}});
+    policyChild.once('error',error=>{finish(reject,error);report(error.message,false)});
+    policyChild.once('close',code=>{if(!stop){const message=stderr.trim()||`ACT 推理进程退出 (${code})`;finish(reject,new Error(message));report(message,false)}});
   });
   cameraChild=spawn(process.env.GENKI_CAMERA_PYTHON||'/usr/bin/python3',
     ['-B','-u',cameraScript,'--preview-pair','--fps',String(fps),...(testCamera?['--test-source']:[])],
@@ -60,14 +79,14 @@ export function createActInference({ checkpoint, onChunk, onError, onCamera, fps
     cameraPair={front:frame.front,wrist:frame.wrist,
       timestampMs:(frame.timestamps_ms.front+frame.timestamps_ms.wrist)/2,
       timestampsMs:frame.timestamps_ms};
-    onCamera({fps:frame.fps,timestampsMs:frame.timestamps_ms});
+    onCamera({fps:frame.fps,timestampsMs:frame.timestamps_ms,front:frame.front,wrist:frame.wrist});
   });
-  cameraChild.once('error',error=>fail(error.message));
-  cameraChild.once('close',code=>{if(!stop)fail(cameraError.trim()||`双摄进程退出 (${code})`)});
+  cameraChild.once('error',error=>report(error.message,false));
+  cameraChild.once('close',code=>{if(!stop)report(cameraError.trim()||`双摄进程退出 (${code})`,false)});
   policyClosed=new Promise(resolve=>policyChild.once('close',resolve));
   cameraClosed=new Promise(resolve=>cameraChild.once('close',resolve));
 
-  void policyReady.catch(error=>fail(error.message));
+  void policyReady.catch(error=>report(error.message,false));
 
   function updateState(state) { latestState=state; }
   function inferLatest() {
@@ -75,25 +94,37 @@ export function createActInference({ checkpoint, onChunk, onError, onCamera, fps
     if(Date.now()-latestState.updatedAt>500) return;
     busy=true;
     requested=false;
+    const sequence=++serial;
+    inFlight={sequence,epoch};
     policyChild.stdin.write(JSON.stringify({
-      sequence:++serial, state:latestState.angles, state_at:latestState.updatedAt,
+      sequence, state:latestState.angles, state_at:latestState.updatedAt,
       front:cameraPair.front,wrist:cameraPair.wrist, frame_at:cameraPair.timestampMs,
       timestamps_ms:cameraPair.timestampsMs,
-    })+'\n',error=>{if(error)fail(error.message)});
+    })+'\n',error=>{if(error)report(error.message,false)});
   }
   function requestChunk() {
     if(stop||busy)return;
     requested=true;
     inferLatest();
   }
-  async function close() {
-    if(stop)return;
-    stop=true;
-    for(const child of [cameraChild,policyChild]) if(child&&!child.killed)child.kill('SIGTERM');
-    const force=setTimeout(()=>{for(const child of [cameraChild,policyChild])if(child?.exitCode===null)child.kill('SIGKILL')},1500);
-    await Promise.all([cameraClosed,policyClosed]);
-    clearTimeout(force);
-    cameraReader?.close();policyReader?.close();
+  function reset() {
+    if(stop)return false;
+    epoch++;
+    busy=false;requested=false;inFlight=null;
+    if(policyChild.exitCode!==null)return false;
+    try{policyChild.stdin.write(JSON.stringify({reset:true})+'\n');return true}catch{return false}
   }
-  return {ready:policyReady,updateState,requestChunk,close,get error(){return firstError;}};
+  async function close() {
+    if(closing)return closing;
+    stop=true;
+    closing=(async()=>{
+      for(const child of [cameraChild,policyChild]) if(child&&!child.killed)child.kill('SIGTERM');
+      const force=setTimeout(()=>{for(const child of [cameraChild,policyChild])if(child?.exitCode===null)child.kill('SIGKILL')},1500);
+      await Promise.all([cameraClosed,policyClosed]);
+      clearTimeout(force);
+      cameraReader?.close();policyReader?.close();
+    })();
+    return closing;
+  }
+  return {ready:policyReady,updateState,requestChunk,reset,close,get error(){return firstError;}};
 }

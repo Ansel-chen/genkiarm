@@ -100,6 +100,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
   let cameraPreview = null;
   let teleop = null;
   let actRun = null;
+  let actWorker = null;
   let teleopRecording = null;
   let teleopRecordingResult = null;
   let leaderView = null;
@@ -119,6 +120,11 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       send(client, { type: 'state', ...state, owned: client === owner, available: true,
       teleop: teleop && { phase: teleop.phase },
       actRun: actRun && { phase: actRun.phase, queued: actRun.actions.length, error: actRun.error, clip: actRun.clip },
+      actWarm: !!actWorker && actWorker.socket === client,
+      actReady: !!actWorker?.readyDone && actWorker.socket === client,
+      actCamera: actWorker && actWorker.socket === client && actWorker.camera ? {
+        fps: actWorker.camera.fps, frame: actWorker.frame, token: actWorker.token, ready: !!actWorker.preview,
+      } : null,
       actModels: availableActModels().map(({ id, label }) => ({ id, label })),
       teleopRecording: client === owner && teleopRecording ? {
         phase: teleopRecording.phase, count: teleopRecording.count, fps: teleopRecording.recorder?.fps,
@@ -147,6 +153,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     session.ready = new Promise(resolve => { session.resolveReady = resolve; });
   }
   function startCameras(socket, placement = 'preview') {
+    if (actWorker) throw new Error('ACT 推理相机仍占用双摄，请先在 ACT 面板关闭推理资源');
     if (placement === 'preview' && teleopRecording) throw new Error('请先结束遥操作录制');
     if (cameraPreview) throw new Error('双路预览已打开或正在关闭');
     const session = { socket, placement, token: randomUUID(), frame: 0 };
@@ -349,6 +356,97 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     broadcast();
     return session.closing;
   }
+  async function ensureActWorker(socket, checkpoint) {
+    if (actWorker && actWorker.checkpoint === checkpoint && !actWorker.worker?.error) {
+      actWorker.socket = socket;
+      return actWorker;
+    }
+    if (actWorker) await closeActWorker('切换 ACT checkpoint');
+    const state = {
+      checkpoint, socket, worker: null, ready: null, readyDone: false,
+      camera: null, preview: null, frame: 0, token: randomUUID(),
+      session: null, error: null,
+    };
+    const worker = actInferenceFactory({
+      checkpoint,
+      onChunk: chunk => handleActChunk(state, chunk),
+      onError: (message, options) => handleActError(state, message, options?.recoverable === true),
+      onCamera: update => handleActCamera(state, update),
+    });
+    state.worker = worker;
+    state.ready = worker.ready;
+    actWorker = state;
+    return state;
+  }
+  function handleActCamera(state, update) {
+    if (actWorker !== state || !update?.front || !update?.wrist) return;
+    state.camera = { fps: update.fps, timestampsMs: update.timestampsMs };
+    state.preview = {
+      front: Buffer.from(update.front, 'base64'),
+      wrist: Buffer.from(update.wrist, 'base64'),
+    };
+    state.frame++;
+  }
+  function handleActChunk(state, chunk) {
+    const session = state.session;
+    if (!session || actRun !== session || session.closing) return;
+    const timestamp = Date.now();
+    if (chunk.fresh && (timestamp - chunk.frameAt > 500 || timestamp - chunk.stateAt > 500)) {
+      session.busy = false;
+      send(session.socket, { type: 'act-run', phase: 'waiting', message: '等待新相机画面和六轴反馈' });
+      return;
+    }
+    if (!Array.isArray(chunk.actions) || !chunk.actions.length ||
+        chunk.actions.some(action => !Array.isArray(action) || action.length !== 6 ||
+          action.some(value => !Number.isFinite(value)))) {
+      void stopActRun('ACT 返回无效动作块').catch(() => {});
+      return;
+    }
+    session.actions = chunk.actions;
+    session.busy = false;
+    send(session.socket, { type: 'act-run', phase: 'running', queued: session.actions.length });
+    broadcast();
+  }
+  function handleActError(state, message, recoverable) {
+    state.error = message;
+    const session = state.session;
+    if (session && actRun === session) {
+      session.error = message;
+      void stopActRun(message).catch(() => {});
+    }
+    if (!recoverable) void closeActWorker('ACT 推理进程已退出').catch(() => {});
+  }
+  async function closeActWorker(reason = '') {
+    const state = actWorker;
+    if (!state) return;
+    actWorker = null;
+    state.session = null;
+    try { await state.worker?.close(); } catch {}
+    broadcast();
+  }
+  async function initializeActSession(state, session) {
+    try {
+      if (cameraPreview) await closeCameras();
+      if (session.closing || actRun !== session) return;
+      state.worker.updateState({
+        updatedAt: controller.updatedAt,
+        angles: controller.samples.map(sample => jointAngle(sample.position, sample.id - 1)),
+      });
+      const model = await state.ready;
+      state.readyDone = true;
+      if (session.closing || actRun !== session) return;
+      session.phase = 'running';
+      session.actionIntervalMs = 1000 / (Number.isFinite(model.actionFps) && model.actionFps > 0 ? model.actionFps : 25);
+      session.nextActionAt = Date.now() + session.actionIntervalMs;
+      session.model = { device: model.device, chunkSize: model.chunkSize, nActionSteps: model.nActionSteps, actionFps: model.actionFps };
+      send(session.socket, { type: 'act-run', phase: 'running', ...session.model });
+      broadcast();
+    } catch (error) {
+      if (session.closing || actRun !== session) return;
+      session.error = error.message;
+      void stopActRun(error.message).catch(() => {});
+    }
+  }
   async function startActRun(socket, args = {}) {
     if (!controller?.connected || owner !== socket) throw new Error('请先在本页连接机械臂');
     if (actRun || teleop || controller.running || controller.planning || stopTask || queue.length) {
@@ -356,110 +454,77 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     }
     controller.assertNoDeviceFaults();
     if (cameraPreview && cameraPreview.socket !== socket) throw new Error('请先在另一页面关闭双摄预览');
-    const choices=availableActModels();
-    const selected=args.model || choices.find(model=>model.id==='act-teleop-5000/checkpoints/005000/pretrained_model')?.id || choices[0]?.id;
-    const choice=choices.find(model=>model.id===selected);
-    if(!choice) throw new Error('没有可运行的本地 ACT checkpoint，请先完成 ACT 训练');
-    const checkpoint=choice.path;
-    if(!existsSync(join(checkpoint,'model.safetensors'))) {
-      throw new Error('找不到所选 ACT checkpoint 的 model.safetensors');
+    const choices = availableActModels();
+    const selected = args.model || choices.find(model => model.id === 'act-teleop-5000/checkpoints/005000/pretrained_model')?.id || choices[0]?.id;
+    const choice = choices.find(model => model.id === selected);
+    if (!choice) throw new Error('没有可运行的本地 ACT checkpoint，请先完成 ACT 训练');
+    const checkpoint = choice.path;
+    if (!existsSync(join(checkpoint, 'model.safetensors'))) throw new Error('找不到所选 ACT checkpoint 的 model.safetensors');
+    const state = await ensureActWorker(socket, checkpoint);
+    const session = { socket, phase: 'starting', actions: [], busy: false, dispatched: false, error: null, clip: null, worker: state.worker };
+    state.session = session;
+    if (typeof state.worker.reset === 'function' && !state.worker.reset()) {
+      await closeActWorker('ACT 推理进程已退出');
+      throw new Error('ACT 推理进程已退出，请重新开始');
     }
-    const session = { socket, phase:'starting', actions:[], busy:false, dispatched:false, error:null, clip:null };
-    actRun=session;
+    actRun = session;
     broadcast();
-    void initializeActRun(session,checkpoint);
-    return { phase:'starting', model:selected };
+    void initializeActSession(state, session);
+    return { phase: 'starting', model: selected, warm: state.readyDone };
   }
-  async function initializeActRun(session,checkpoint) {
-    try {
-      if(cameraPreview) await closeCameras();
-      if(session.closing || actRun!==session) return;
-      session.worker=actInferenceFactory({
-        checkpoint,
-        onChunk: chunk=>{
-          if(actRun!==session || session.closing)return;
-          const timestamp=Date.now();
-          if(chunk.fresh && (timestamp-chunk.frameAt>500 || timestamp-chunk.stateAt>500)) {
-            session.busy=false;
-            send(session.socket,{type:'act-run',phase:'waiting',message:'等待新相机画面和六轴反馈'});
-            return;
-          }
-          if(!Array.isArray(chunk.actions)||!chunk.actions.length||
-             chunk.actions.some(action=>!Array.isArray(action)||action.length!==6||action.some(value=>!Number.isFinite(value)))) {
-            void stopActRun('ACT 返回无效动作块').catch(()=>{});
-            return;
-          }
-          session.actions=chunk.actions;
-          session.busy=false;
-          send(session.socket,{type:'act-run',phase:'running',queued:session.actions.length});
-          broadcast();
-        },
-        onError: error=>{session.error=error;void stopActRun(error).catch(()=>{});},
-        onCamera: update=>{if(actRun!==session||session.closing)return;session.camera=update;send(session.socket,{type:'act-run-camera',fps:update.fps});},
-      });
-      session.worker.updateState({updatedAt:controller.updatedAt,angles:controller.samples.map(sample=>jointAngle(sample.position,sample.id-1))});
-      const model=await session.worker.ready;
-      if(session.closing || actRun!==session) throw new Error('ACT 推理已停止');
-      session.phase='running';
-      session.actionIntervalMs=1000/(Number.isFinite(model.actionFps)&&model.actionFps>0?model.actionFps:25);
-      session.nextActionAt=Date.now()+session.actionIntervalMs;
-      session.model={device:model.device,chunkSize:model.chunkSize,nActionSteps:model.nActionSteps,actionFps:model.actionFps};
-      send(session.socket,{type:'act-run',phase:'running',...session.model});
-      broadcast();
-    } catch(error) {
-      if(session.closing || actRun!==session) return;
-      session.error=error.message;
-      void stopActRun(error.message).catch(()=>{});
-    }
-  }
-  async function stopActRun(reason='ACT 推理已停止') {
-    const session=actRun;
-    if(!session)return;
-    if(session.closing)return session.closing;
-    session.phase='stopping';
-    session.error=reason==='ACT 推理已停止'?null:reason;
-    session.closing=(async()=>{
+  async function stopActRun(reason = 'ACT 推理已停止') {
+    const session = actRun;
+    if (!session) return;
+    if (session.closing) return session.closing;
+    session.phase = 'stopping';
+    session.error = reason === 'ACT 推理已停止' ? null : reason;
+    session.closing = (async () => {
       let stopError;
-      try{if(session.dispatched&&controller?.connected)await controller.stop();}
-      catch(error){stopError=error;controller.stopWarning=`停止未完全确认：${error.message}`;}
-      try{await session.worker?.close();}
-      finally{
-        actRun=null;
-        if(session.socket.readyState===WebSocket.OPEN)send(session.socket,{type:'act-run',phase:'stopped',message:stopError?.message||reason});
+      try { if (session.dispatched && controller?.connected) await controller.stop(); }
+      catch (error) { stopError = error; controller.stopWarning = `停止未完全确认：${error.message}`; }
+      try { actWorker?.worker.reset?.(); } catch {}
+      try {
+        actRun = null;
+        if (actWorker?.session === session) actWorker.session = null;
+      } finally {
+        if (session.socket.readyState === WebSocket.OPEN) send(session.socket, { type: 'act-run', phase: 'stopped', message: stopError?.message || reason });
         broadcast();
       }
-      if(stopError)throw stopError;
+      if (stopError) throw stopError;
     })();
     broadcast();
     return session.closing;
   }
   function updateActState() {
-    if(!actRun?.worker || !controller?.connected)return;
-    if(controller.deviceFaults.length) {
-      actRun.error=controller.deviceFaults.map(fault=>fault.message).join('；');
-      void stopActRun(actRun.error).catch(()=>{});
+    if (!actRun?.worker || !actWorker || !controller?.connected) return;
+    if (controller.deviceFaults.length) {
+      actRun.error = controller.deviceFaults.map(fault => fault.message).join('；');
+      void stopActRun(actRun.error).catch(() => {});
       return;
     }
-    actRun.worker.updateState({updatedAt:controller.updatedAt,angles:controller.samples.map(sample=>jointAngle(sample.position,sample.id-1))});
+    actRun.worker.updateState({
+      updatedAt: controller.updatedAt,
+      angles: controller.samples.map(sample => jointAngle(sample.position, sample.id - 1)),
+    });
   }
   async function tickActRun(session) {
-    if(session.closing || session.phase!=='running')return;
-    if(session.actions.length) {
-      const now=Date.now();
-      if(now<session.nextActionAt)return;
-      if(!controller.updatedAt || now-controller.updatedAt>250)throw new Error('六轴反馈过期，ACT 推理已停止');
-      const action=session.actions.shift();
+    if (session.closing || session.phase !== 'running') return;
+    if (session.actions.length) {
+      const now = Date.now();
+      if (now < session.nextActionAt) return;
+      if (!controller.updatedAt || now - controller.updatedAt > 250) throw new Error('六轴反馈过期，ACT 推理已停止');
+      const action = session.actions.shift();
       await controller.runActTarget(action);
-      session.clip=controller.lastActClip;
-      session.nextActionAt=now+session.actionIntervalMs;
-      session.dispatched=true;
+      session.clip = controller.lastActClip;
+      session.nextActionAt = now + session.actionIntervalMs;
+      session.dispatched = true;
       return;
     }
-    await controller.poll({calculatePosition:false});
+    await controller.poll({ calculatePosition: false });
     controller.assertNoDeviceFaults();
     updateActState();
-    if(!session.busy && session.camera) {
-      session.busy=true;
+    if (!session.busy && actWorker?.camera) {
+      session.busy = true;
       session.worker.requestChunk();
     }
   }
@@ -505,6 +570,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       if (socket.readyState !== WebSocket.OPEN) throw new Error('操作页面已断开');
       if (actRun) throw new Error('ACT 推理运行中，请先停止');
       if (message.op === 'connect') {
+        if (actWorker && actWorker.socket !== socket) await closeActWorker('控制页面已切换，ACT 推理资源已释放');
         if (!io) {
           io = serializeServoIo(ioFactory());
           kinematics = kinematicsFactory();
@@ -532,6 +598,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       }
       if (message.op === 'disconnect') {
         if (cameraPreview?.socket === owner && cameraPreview.placement === 'teleop') await closeCameras();
+        await closeActWorker('机械臂已断开，ACT 推理资源已释放');
         owner = null;
         leaderView = null;
         readLeaderAfter = 0;
@@ -598,11 +665,14 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
           void endTeleop('遥操作已停止').then(() => result(job, true), error => result(job, false, error.message));
           return;
         }
-        if(message.op==='act_start' || message.op==='act_stop') {
+        if(message.op==='act_start' || message.op==='act_stop' || message.op==='act_release') {
           const job={socket,message};
-        if(message.op==='act_start')void startActRun(socket,message.args||{}).then(data=>result(job,true,null,data),error=>result(job,false,error.message));
+          if(message.op==='act_start')void startActRun(socket,message.args||{}).then(data=>result(job,true,null,data),error=>result(job,false,error.message));
           else if(actRun && actRun.socket!==socket)throw new Error('请在启动 ACT 的页面停止');
-          else void stopActRun('ACT 推理已停止').then(()=>result(job,true),error=>result(job,false,error.message));
+          else if(message.op==='act_release'){
+            if(actWorker && actWorker.socket!==socket)throw new Error('请在启动 ACT 的页面释放推理资源');
+            void (async()=>{if(actRun)await stopActRun('ACT 推理已停止');await closeActWorker('ACT 推理资源已释放');})().then(()=>result(job,true),error=>result(job,false,error.message));
+          } else void stopActRun('ACT 推理已停止').then(()=>result(job,true),error=>result(job,false,error.message));
           return;
         }
         if(message.op==='teleop_start') {
@@ -663,6 +733,10 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       if (cameraPreview?.socket === socket) void closeCameras();
       if (teleop?.socket === socket) void endTeleop('页面已断开，遥操作已停止').catch(() => {});
       if (actRun?.socket === socket) void stopActRun('页面已断开，ACT 推理已停止').catch(() => {});
+      if (actWorker?.socket === socket) void (async () => {
+        if (actRun?.socket === socket) await stopActRun('页面已断开，ACT 推理已停止').catch(() => {});
+        await closeActWorker('页面已断开，ACT 推理资源已释放').catch(() => {});
+      })();
     });
   });
   async function pollHardware() {
@@ -709,13 +783,15 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
   scheduleHardware();
   const close = () => {
     closed = true; clearTimeout(timer); http.off('upgrade', upgrade);
-    const endingAct=actRun&&stopActRun('控制服务关闭，ACT 推理已停止');
+    const endingAct=(async()=>{
+      if(actRun)await stopActRun('控制服务关闭，ACT 推理已停止');
+      if(actWorker)await closeActWorker('控制服务关闭，ACT 推理资源已释放');
+    })();
     void closeCameras();
     const endingTeleop = teleop && endTeleop('控制服务关闭，遥操作已停止');
     for (const client of wss.clients) client.terminate();
     controller?.cancelPlans();
-    if (endingAct || endingTeleop || stopTask) void (endingAct || endingTeleop || stopTask).finally(() => io?.close()).catch(() => {});
-    else io?.close();
+    void Promise.all([endingAct, endingTeleop, stopTask].filter(Boolean)).finally(() => io?.close()).catch(() => {});
     kinematics?.close(); wss.close();
   };
   http.once('close', close);
@@ -731,7 +807,10 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       const params = new URL(request.url, 'http://localhost').searchParams;
       const view = params.get('view') ?? 'front';
       if (view !== 'front' && view !== 'wrist') { response.writeHead(404).end(); return; }
-      const jpeg = params.get('kind') === 'live' ?
+      const kind = params.get('kind');
+      const jpeg = kind === 'act' ?
+        (actWorker?.token === params.get('token') && actWorker.preview?.[view]) :
+        kind === 'live' ?
         (cameraPreview?.token === params.get('token') && cameraPreview.preview?.[view]) :
         controller?.recording?.preview?.(view, params.get('frame'));
       if (!jpeg) { response.writeHead(404).end(); return; }

@@ -6,10 +6,11 @@ test('drag mode exposes explicit Run; standby is one click, updates fields and h
   const keys=['document','window','WebSocket','location','setInterval'];
   const old=Object.fromEntries(keys.map(key=>[key,globalThis[key]]));
   class Field extends EventTarget {
-    constructor(){super();this._value='';}
+    constructor(){super();this._value='';this.dataset={};this.complete=true;}
     get value(){return this._value;}set value(value){this._value=String(value);}
     get valueAsNumber(){return Number(this.value);}checkValidity(){return true;}
     setAttribute(name,value){this[name]=value;}
+    getAttribute(name){return this[name];}
     removeAttribute(name){delete this[name];}
   }
   const fields=new Map();const el=id=>{if(!fields.has(id))fields.set(id,new Field());return fields.get(id);};
@@ -84,6 +85,14 @@ test('drag mode exposes explicit Run; standby is one click, updates fields and h
   el('hardwareMode').dispatchEvent(new Event('change'));
   socket.emit({...state,owned:true,teleop:{phase:'active'}});
   assert.match(el('teleopStatus').textContent,/跟随中/);
+  socket.emit({...state,actWarm:true,actReady:true,actCamera:{fps:25,frame:7,token:'t',ready:true}});
+  assert.equal(el('actInferenceViews').hidden,false);
+  assert.match(el('actInferenceFront').src,/kind=act/);
+  assert.equal(el('actInferenceClose').hidden,false);
+  assert.match(el('actInferenceStart').textContent,/复用/);
+  socket.emit({...state,actWarm:false});
+  assert.equal(el('actInferenceViews').hidden,true);
+  assert.equal(el('actInferenceClose').hidden,true);
   socket.readyState=3;
   const timeout=globalThis.setTimeout;
   try {

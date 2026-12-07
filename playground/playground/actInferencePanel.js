@@ -1,8 +1,18 @@
 export function setupActInferencePanel(request, stopManualControls) {
   const el=id=>document.getElementById(id);
-  const start=el('actInferenceStart'), stop=el('actInferenceStop'), status=el('actInferenceStatus');
+  const start=el('actInferenceStart'), stop=el('actInferenceStop'), close=el('actInferenceClose'), status=el('actInferenceStatus');
   const model=el('actInferenceModel');
+  const views=el('actInferenceViews'), front=el('actInferenceFront'), wrist=el('actInferenceWrist');
+  const cameraStatus=el('actInferenceCameraStatus');
   let hardware={},busy=false,error='',modelSignature='';
+  function updateImage(img,view,camera){
+    const frame=String(camera.frame);
+    if(img.dataset.frame===frame)return;
+    // Keep at most one pending image request; a new frame will be fetched later.
+    if(img.complete===false&&img.getAttribute('src'))return;
+    img.dataset.frame=frame;
+    img.src=`/teaching-preview.jpg?kind=act&view=${view}&token=${encodeURIComponent(camera.token)}&frame=${frame}`;
+  }
   function render(){
     const running=!!hardware.actRun;
     const models=Array.isArray(hardware.actModels)?hardware.actModels:[];
@@ -19,9 +29,26 @@ export function setupActInferencePanel(request, stopManualControls) {
     if(!models.length)model.innerHTML='<option>未找到本地 ACT checkpoint</option>';
     start.hidden=running;
     stop.hidden=!running;
+    close.hidden=running||!hardware.actWarm;
+    close.disabled=busy;
+    start.textContent=hardware.actReady?'开始推理（复用已加载模型）':'开始推理并运行';
     start.disabled=busy||!models.length||!hardware.online||!hardware.connected||!hardware.owned||hardware.teleop||
       hardware.running||hardware.planning||!!hardware.stopWarning||!!hardware.deviceFaults?.length;
     stop.disabled=busy||!hardware.online||!hardware.owned;
+    const camera=hardware.actCamera;
+    if(camera?.ready){
+      views.hidden=false;
+      updateImage(front,'front',camera);
+      updateImage(wrist,'wrist',camera);
+      cameraStatus.textContent=`推理相机 · ${camera.fps} FPS${hardware.actReady?' · 模型已加载':''}`;
+    }else if(hardware.actWarm){
+      views.hidden=false;
+      cameraStatus.textContent=hardware.actReady?'模型已加载，等待相机画面…':'正在加载模型并连接双摄…';
+    }else{
+      views.hidden=true;
+      for(const img of [front,wrist]){img.removeAttribute('src');img.dataset.frame='';}
+      cameraStatus.textContent='推理相机未启动。';
+    }
     const clip=hardware.actRun?.clip;
     const clipNote=clip?.clips?.length?` · ${clip.clips.map(item=>`${item.joint}号限位`).join('、')}已钳位`:'';
     status.textContent=running
@@ -32,7 +59,7 @@ export function setupActInferencePanel(request, stopManualControls) {
           stopping:'正在停止 ACT…',
         }[hardware.actRun.phase]||'ACT 正在运行')+clipNote)
       : error||(hardware.connected
-          ? `${models.find(item=>item.id===model.value)?.label||'本地ACT checkpoint'} · 前视与腕部图像 · 六轴动作`
+          ? `${models.find(item=>item.id===model.value)?.label||'本地ACT checkpoint'} · ${hardware.actReady?'模型已加载，可直接开始':(hardware.actWarm?'模型加载中…':'前视与腕部图像 · 六轴动作')}`
           : '连接机械臂后直接运行本地 ACT 模型。');
   }
   async function run(op){
@@ -44,6 +71,7 @@ export function setupActInferencePanel(request, stopManualControls) {
   }
   start.addEventListener('click',()=>void run('act_start'));
   stop.addEventListener('click',()=>void run('act_stop'));
+  close.addEventListener('click',()=>void run('act_release'));
   return {
     update(state){hardware=state;render();},
     receive(message){

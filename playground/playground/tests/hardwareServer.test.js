@@ -129,26 +129,36 @@ test('Stop cancels queued PID editing so it cannot change gains after stopping',
  assert.equal(f.calls.some(x=>x.op==='pid_set'),false);a.ws.terminate();
 });
 
-test('ACT start uses measured joint angles and survives camera and chunk callbacks',async t=>{
- let updates=0;let cameraCalls=0;let sawAngles=null;
- const f=await fixture(t,{pollMs:5,actInferenceFactory:({onChunk,onCamera})=>({
-  ready:Promise.resolve({device:'cpu',chunkSize:100,nActionSteps:100,actionFps:25}),
-  updateState({angles}){
-   sawAngles=angles;updates++;
-   if(cameraCalls++===0)onCamera({fps:25,timestampsMs:{front:Date.now(),wrist:Date.now()}});
-   if(updates===2)onChunk({actions:[[0,0,0,0,0,0]],fresh:true,frameAt:Date.now(),stateAt:Date.now()});
-  },
-  requestChunk(){},
-  close:async()=>{},
- })});
+test('ACT start uses measured joint angles, previews cameras, and stays warm across stop/start',async t=>{
+ let factoryCalls=0,resets=0,cameraCalls=0,sawAngles=null;
+ const f=await fixture(t,{pollMs:5,actInferenceFactory:({onChunk,onCamera})=>{
+  factoryCalls++;
+  return {
+   ready:Promise.resolve({device:'cpu',chunkSize:100,nActionSteps:100,actionFps:25}),
+   updateState({angles}){
+    sawAngles=angles;
+    if(cameraCalls++===0)onCamera({fps:25,timestampsMs:{front:Date.now(),wrist:Date.now()},front:'AA==',wrist:'AA=='});
+   },
+   requestChunk(){onChunk({actions:[[0,0,0,0,0,0]],fresh:false,frameAt:Date.now(),stateAt:Date.now()});},
+   reset(){resets++;return true;},
+   close:async()=>{},
+  };
+ }});
  const a=await f.client();
  a.ws.send(JSON.stringify({id:1,op:'connect'}));assert.equal((await a.result(1)).ok,true);
  a.ws.send(JSON.stringify({id:2,op:'act_start',args:{model:'act-teleop-5000/checkpoints/005000/pretrained_model'}}));
  const started=await a.result(2);assert.equal(started.ok,true,started.error);
- for(let i=0;i<300&&!f.calls.some(x=>x.op==='act_target');i++)await new Promise(r=>setTimeout(r,10));
- assert.ok(f.calls.some(x=>x.op==='act_target'),'ACT action was not dispatched');
+ for(let i=0;i<300&&f.calls.filter(x=>x.op==='act_target').length<1;i++)await new Promise(r=>setTimeout(r,10));
+ assert.equal(f.calls.filter(x=>x.op==='act_target').length,1,'ACT action was not dispatched');
  assert.equal(sawAngles?.length,6);
  assert.ok(sawAngles.every(Number.isFinite),'ACT received non-finite measured angles');
  a.ws.send(JSON.stringify({id:3,op:'act_stop'}));const stopped=await a.result(3);assert.equal(stopped.ok,true,stopped.error);
+ a.ws.send(JSON.stringify({id:4,op:'act_start',args:{model:'act-teleop-5000/checkpoints/005000/pretrained_model'}}));
+ const restarted=await a.result(4);assert.equal(restarted.ok,true,restarted.error);
+ for(let i=0;i<300&&f.calls.filter(x=>x.op==='act_target').length<2;i++)await new Promise(r=>setTimeout(r,10));
+ assert.equal(f.calls.filter(x=>x.op==='act_target').length,2,'warm ACT restart did not dispatch');
+ assert.equal(factoryCalls,1,'ACT model/cameras were restarted instead of reused');
+ assert.ok(resets>=2);
+ a.ws.send(JSON.stringify({id:5,op:'act_release'}));assert.equal((await a.result(5)).ok,true);
  a.ws.terminate();
 });

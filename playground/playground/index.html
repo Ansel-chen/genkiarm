@@ -811,7 +811,14 @@ body.direct-hardware-mode .control-methods > br { display:none; }
                         <p class="hardware-note">选择本机 LeRobot ACT checkpoint。ACT 按官方动作队列逐步取出目标；机械臂按舵机原生速度执行，不加网页角速度限幅。</p>
                         <label for="actInferenceModel">模型 checkpoint</label>
                         <select id="actInferenceModel" disabled><option>正在读取本机模型…</option></select>
-                        <div class="hardware-inline"><button id="actInferenceStart" type="button" disabled>开始推理并运行</button><button id="actInferenceStop" type="button" hidden>停止并保持</button></div>
+                        <div id="actInferenceViews" hidden>
+                            <div class="hardware-inline">
+                                <div>前视<img id="actInferenceFront" alt="ACT 前视摄像头画面" style="width:100%;aspect-ratio:4/3;object-fit:contain"></div>
+                                <div>腕部<img id="actInferenceWrist" alt="ACT 腕部摄像头画面" style="width:100%;aspect-ratio:4/3;object-fit:contain"></div>
+                            </div>
+                        </div>
+                        <p id="actInferenceCameraStatus" class="hardware-note">推理相机未启动。</p>
+                        <div class="hardware-inline"><button id="actInferenceStart" type="button" disabled>开始推理并运行</button><button id="actInferenceStop" type="button" hidden>停止并保持</button><button id="actInferenceClose" type="button" hidden>关闭推理资源</button></div>
                         <p id="actInferenceStatus" role="status">连接机械臂后可以启动本地 ACT。</p>
                     </details>
                     <details id="hardwarePidPanel" open>
