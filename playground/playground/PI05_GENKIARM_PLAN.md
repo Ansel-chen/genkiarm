@@ -47,6 +47,15 @@
 - **本机已打通（2026-12-07）**：新增 `python/pi05_lowmem_loader.py`，在 meta device 构造、`to_empty` 到 GPU、逐 tensor 流式加载，并把 lerobot/pi05_base 的 `vision_tower.vision_model.*` 键映射到当前模型的 `vision_tower.*`。在 14 GB cgroup 下 1 步、20 步 LoRA 训练均成功；GPU 约 9.16 GB，20 步后 1.1 s/step，checkpoint 是 LoRA adapter（约 49 MB）。`python/train_pi05_lora.sh` 默认启用该 loader 和 14 GB cgroup 包装。
 - 本机建议先跑 500–1000 步 baseline（约 10–20 分钟），再决定 5k–15k 步；16 GB 显存可跑 LoRA，但不要同时跑 ACT 推理。全参微调仍不适合本机，≥40 GB 显存/≥64 GB 内存的云机更适合大规模训练。
 
+
+## 排球 / U 盘数据与本机 LoRA baseline（2026-12-07）
+
+- 排球：73 段原始，67 完整，6 废弃；导出 **60 段**、14,160 帧、25 FPS、2 相机、6.0 GB；7 段因双摄实测 22–24 FPS 被拒。位置覆盖 A4 大部分区域，但没有均匀铺满 4×5 网格。
+- U 盘：82 段原始，68 完整，10 废弃，4 未完成（6 号舵机电压 4.5–4.9 V）；导出 **68 段**、25,084 帧、25 FPS、2 相机、11.1 GB，0 拒绝。任务 `u盘放入盒中`，动作/状态 q01/q99 正常，双摄同步 p95 37.6 ms。
+- U 盘数据里机器人确实完成了抓取和搬运；最后几帧常见人手进入盒子做调整，建议训练前把尾部 0.5–1 s 剪掉，或至少不要把“人手放置”的片段标成功。
+- 本机 U 盘 LoRA baseline：`teaching_recordings/pi05-lora-usb-1000`，68 段按 61/7 分训练/验证，1000 步，r=32/alpha=32，LR 2.5e-4，GPU 9.18 GB，约 1.2 s/step，训练约 14 分钟；训练 loss 从约 0.3 降到 0.056，adapter 约 11 MB。**这是管线 baseline，不是成功率结论**：1000 步只相当于 0.04 epoch，且没有做 held-out 成功评估。
+- 数据量结论：U 盘 68 段、排球 60 段都只够第一轮 LoRA；建议每个物体 150–250 段，5–8 类物体 500–800 段。排球和 U 盘目前是两个独立数据集，下一步可用 `aggregate_datasets` 合并做多任务语言条件训练。
+- A100 40 GB：用同一低内存 loader（`PI05_CGROUP=0 PI05_LOWMEM=1`），LoRA batch 8–16、5k–10k 步、r=32–64、LR 2.5e-4–1e-3；68 段不建议做全量微调。
 ## 训练环境和硬件
 
 LeRobot 文档将 Pi0.5 列在大型 VLA 的显存级别，估算约 24–40 GB；本机 RTX 4060 Ti 16 GB 可以跑 LoRA（低内存 loader 已验证），但不适合全参微调或大 batch。官方提供的 Pi0.5 示例使用 `bfloat16`、gradient checkpointing；仅训练 action expert、冻结视觉/语言部分能进一步降低显存，但不能据此保证 16 GB 卡可运行。全参或大 batch 仍建议至少 40 GB 显存；本机 LoRA 实测约 9.16 GB 显存、1.1 s/step，见上文。
