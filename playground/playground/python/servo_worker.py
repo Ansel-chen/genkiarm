@@ -385,7 +385,7 @@ def checked_run_pose(positions, speeds, live=None, before_write=None, *, min_vol
         raise failure from error
 
 def run_teleop_target(positions, live, before_write=None):
-    """Write only Goal_Position, following LeRobot's robot.send_action path."""
+    """Write position plus the hardware max acceleration/speed each frame."""
     validate_positions(positions)
     if len(live) != 6 or [axis.get('id') for axis in live] != list(range(1, 7)):
         raise ValueError('遥操作从臂反馈不完整')
@@ -405,7 +405,9 @@ def run_teleop_target(positions, live, before_write=None):
                 prepared.add(sid)
         enabling = [axis for axis in live if axis['torque'] == 0]
         if enabling:
-            sync_goal_positions({axis['id']: axis['position'] for axis in enabling})
+            # Preset the current position with the same max-speed packet used
+            # below; enabling torque can reset the RAM speed profile.
+            sync_positions({axis['id']: axis['position'] for axis in enabling}, maximum_speed=True)
             for axis in enabling:
                 sid = axis['id']
                 if word(read(sid, 42, 2), 0) != axis['position']:
@@ -415,7 +417,12 @@ def run_teleop_target(positions, live, before_write=None):
                 write(sid, 40, 1)
         if before_write:
             before_write()
-        sync_goal_positions({sid: positions[sid - 1] for sid in range(1, 7)})
+        # The STS firmware restores its previous RAM acceleration/speed on the
+        # first position/torque-enable write. A position-only packet therefore
+        # reverted the profile to the old slow values (acc=10, speed=228) and
+        # made following feel inconsistent. Write position, acceleration=0 and
+        # speed=0 (hardware maximum) in the same SyncWrite packet every frame.
+        sync_positions({sid: positions[sid - 1] for sid in range(1, 7)}, maximum_speed=True)
         return dict(sent=True, positions=positions)
     except Exception as error:
         failure = RuntimeError(str(error))

@@ -304,3 +304,19 @@ class ActClampTests(unittest.TestCase):
         expected = round(2048 + (-102 + worker.POLICY['zeroOffsetsDeg'][3]) *
                          worker.POLICY['directions'][3] * 4096 / 360)
         self.assertEqual(captured[4], expected)
+
+class TeleopTargetTests(unittest.TestCase):
+    def setUp(self):
+        worker.max_torque = {i: 1000 for i in range(1, 7)}
+        worker.prepared = set(range(1, 7))
+
+    def test_every_teleop_frame_uses_the_hardware_max_speed_packet(self):
+        live = [dict(id=i, status=0, voltage=6.9, torque=1, alarm_message='',
+                     position=2048, moving=0) for i in range(1, 7)]
+        captured = []
+        with patch.object(worker, 'sync_positions',
+                          lambda positions, **kw: captured.append((positions, kw))):
+            worker.run_teleop_target([2048, 2049, 2050, 2051, 2052, 2053], live)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0], {1: 2048, 2: 2049, 3: 2050, 4: 2051, 5: 2052, 6: 2053})
+        self.assertIs(captured[0][1].get('maximum_speed'), True)
