@@ -44,12 +44,12 @@
 - LoRA 用 LeRobot 原生 PEFT：`--peft.method_type=LORA`、`--peft.r=16`、`--peft.lora_alpha=32`。pi0.5 默认目标是 action expert 的 q/v 和 `action_in_proj`/`action_out_proj`/`time_mlp_*`；meta device 验证可训练参数约 **1.35 M / 4.14 B（0.03%）**，base 全部冻结。
 - 本地 tokenizer 适配：`python/prepare_pi05_local_checkpoint.py` 生成 `teaching_recordings/pi05_base_local`（权重软链，不复制 14 GB；`policy_preprocessor.json` 的 tokenizer 指向本地目录）。`make_pre_post_processors` 可在离线环境加载。
 - LoRA 启动脚本：`python/train_pi05_lora.sh`，包含 `bfloat16`、gradient checkpointing、`empty_cameras=1`、两路相机 rename_map、`eval_split=0.1` 和 LoRA 参数。
-- **本机阻塞**：pi0.5 的 stock 加载器会先构造完整模型，再 `load_file` 读入 14 GB fp32 state dict；本机 15 GB 内存 + 9 GB swap 仍在加载阶段被 OOM kill（GPU 未被占满）。16 GB 显存即使能加载，完整 LoRA 训练也偏紧。
-- 推荐：在 **≥40 GB 显存、≥64 GB 内存** 的机器上跑脚本（24 GB 显存 + 32 GB 内存可试小 batch）。如必须本机，需要单独实现 bf16 流式加载（meta 初始化 + 逐 tensor copy）或 QLoRA 4-bit，属于额外工程，不是 LeRobot 默认路径。
+- **本机已打通（2026-12-07）**：新增 `python/pi05_lowmem_loader.py`，在 meta device 构造、`to_empty` 到 GPU、逐 tensor 流式加载，并把 lerobot/pi05_base 的 `vision_tower.vision_model.*` 键映射到当前模型的 `vision_tower.*`。在 14 GB cgroup 下 1 步、20 步 LoRA 训练均成功；GPU 约 9.16 GB，20 步后 1.1 s/step，checkpoint 是 LoRA adapter（约 49 MB）。`python/train_pi05_lora.sh` 默认启用该 loader 和 14 GB cgroup 包装。
+- 本机建议先跑 500–1000 步 baseline（约 10–20 分钟），再决定 5k–15k 步；16 GB 显存可跑 LoRA，但不要同时跑 ACT 推理。全参微调仍不适合本机，≥40 GB 显存/≥64 GB 内存的云机更适合大规模训练。
 
 ## 训练环境和硬件
 
-LeRobot 文档将 Pi0.5 列在大型 VLA 的显存级别，估算约 24–40 GB；本机 RTX 4060 Ti 只有 16 GB，不适合作为 Pi0.5 微调目标。官方提供的 Pi0.5 示例使用 `bfloat16`、gradient checkpointing；仅训练 action expert、冻结视觉/语言部分能进一步降低显存，但不能据此保证 16 GB 卡可运行。建议使用至少 40 GB 的 GPU 做小批次基准，再确定训练步数和耗时。
+LeRobot 文档将 Pi0.5 列在大型 VLA 的显存级别，估算约 24–40 GB；本机 RTX 4060 Ti 16 GB 可以跑 LoRA（低内存 loader 已验证），但不适合全参微调或大 batch。官方提供的 Pi0.5 示例使用 `bfloat16`、gradient checkpointing；仅训练 action expert、冻结视觉/语言部分能进一步降低显存，但不能据此保证 16 GB 卡可运行。全参或大 batch 仍建议至少 40 GB 显存；本机 LoRA 实测约 9.16 GB 显存、1.1 s/step，见上文。
 
 以当前 11,626 帧、batch size 4 粗算，一轮约 2,907 个 optimizer steps，五轮约 14,535 steps。先完成 500 步输入/显存基准，再用约五轮作为首轮训练目标；依据验证回放效果决定是否延长，不直接照抄 30,000 步示例。远程 GPU 会涉及费用与数据传输；未经用户明确同意，不上传本地数据或启动计费云作业。
 
@@ -83,7 +83,7 @@ rename_map=<上面的两路相机映射>
 1. 已完成：`teaching_recordings/pi05_base/model.safetensors` 已核对官方文件大小和 SHA-256；显式导入 LeRobot Pi0.5 配置类后确认 `config.type=pi05`、相机槽位可读。本机尝试加载时因 15 GB 内存不足以容纳完整 fp32 state dict 被 OOM kill，尚未进入训练前向。
 2. 已完成：账号获准访问 [PaliGemma 3B tokenizer](https://huggingface.co/google/paligemma-3b-pt-224)，必需 tokenizer/processor 文件下载到 `teaching_recordings/pi05_tokenizer/`。未将 token 保存到代码或仓库。
 3. 已完成：隔离环境 `pi05` 已安装 `transformers`/`tokenizers`/`peft`/`scipy`/`sentencepiece`，LoRA 结构在 meta device 验证通过（约 1.35 M 可训练参数）；本机加载仍受 15 GB 内存限制。
-4. 待办：在 ≥40 GB 显存、≥64 GB 内存的机器上运行 `python/train_pi05_lora.sh` 做数据/processor 预检和 500–1000 步 LoRA baseline；或实现本机 bf16 流式加载/QLoRA 方案。
+4. 进行中：本机低内存 loader 已通过 1/20 步 smoke；下一步用 `PI05_STEPS=500` 跑 baseline，评估 held-out 集后再决定是否扩到 5k–15k 步或转云机。
 
 ## 官方资料
 
