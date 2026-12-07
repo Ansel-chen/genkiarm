@@ -45,8 +45,12 @@ class ActInference:
         camera_time=(stamps['front']+stamps['wrist'])/2
         if max(stamps.values())-min(stamps.values())>40:
             raise ValueError('双摄画面不同步，ACT 已停止')
-        if camera_time<=self.latest_frame_time:
-            raise ValueError('双摄时间戳倒退，ACT 已停止')
+        # The action loop runs at 25 FPS, the cameras also at 25 FPS, so the
+        # same camera pair is occasionally sent twice. Its midpoint can also
+        # jitter a few milliseconds backwards. Only a large rewind (a broken
+        # stream) is a real fault; equality and small jitter are normal.
+        if camera_time < self.latest_frame_time - 250:
+            raise ValueError(f'双摄时间戳大幅倒退，ACT 已停止：{camera_time:.0f} < {self.latest_frame_time:.0f}')
         state=np.asarray(message['state'],dtype=np.float32)
         if state.shape!=(6,) or not np.isfinite(state).all():
             raise ValueError(f'六轴状态无效，ACT 已停止：{message.get("state")!r}')
@@ -76,7 +80,7 @@ class ActInference:
         action=self.post(self.policy.select_action(prepared))
         if action.ndim!=2 or action.shape!=(1,6) or not torch.isfinite(action).all():
             raise ValueError('ACT 返回的六轴动作无效')
-        self.latest_frame_time=camera_time
+        self.latest_frame_time=max(self.latest_frame_time,camera_time)
         return {
             'actions':[action[0].cpu().numpy().astype(float).tolist()],
             'frame_at':frame_at,
