@@ -23,6 +23,7 @@ BATCH="${PI05_BATCH:-1}"
 LORA_R="${PI05_LORA_R:-16}"
 LORA_ALPHA="${PI05_LORA_ALPHA:-32}"
 OPTIMIZER_LR="${PI05_OPTIMIZER_LR:-2.5e-5}"
+EVAL_STEPS="${PI05_EVAL_STEPS:-0}"
 LOWMEM="${PI05_LOWMEM:-1}"
 CGROUP="${PI05_CGROUP:-1}"
 
@@ -70,6 +71,7 @@ ARGS=(
   --steps="$STEPS"
   --save_freq=500
   --log_freq=10
+  --eval_steps="$EVAL_STEPS"
   --trackio.enable=false
   --output_dir="$OUTPUT"
 )
