@@ -9,6 +9,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="${PI05_TRAIN_BIN:-/home/chen/anaconda3/envs/pi05/bin/lerobot-train}"
+PYTHON="${PI05_PYTHON:-/home/chen/anaconda3/envs/pi05/bin/python}"
 BASE="${PI05_BASE:-$ROOT/teaching_recordings/pi05_base}"
 TOKENIZER="${PI05_TOKENIZER:-$ROOT/teaching_recordings/pi05_tokenizer}"
 POLICY="${PI05_POLICY:-$ROOT/teaching_recordings/pi05_base_local}"
@@ -18,11 +19,11 @@ STEPS="${PI05_STEPS:-1000}"
 BATCH="${PI05_BATCH:-1}"
 
 if [ ! -f "$POLICY/model.safetensors" ]; then
-  /home/chen/anaconda3/envs/pi05/bin/python "$ROOT/python/prepare_pi05_local_checkpoint.py" \
+  "$PYTHON" "$ROOT/python/prepare_pi05_local_checkpoint.py" \
     --base "$BASE" --tokenizer "$TOKENIZER" --output "$POLICY"
 fi
 
-AVAILABLE_GB="$(free -g | awk '/Mem:/{print $7}')"
+AVAILABLE_GB="$(free -g | awk 'NR==2{print $7}')"
 if [ "${AVAILABLE_GB:-0}" -lt 24 ]; then
   echo "WARNING: only ${AVAILABLE_GB} GB RAM available; the stock pi0.5 loader needs roughly 30+ GB during load." >&2
 fi
