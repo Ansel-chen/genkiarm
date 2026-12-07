@@ -1,6 +1,6 @@
 # GenkiArm π₀.₅ 训练准备清单
 
-更新日期：2026-12-07。本文按本机 LeRobot `pi05_base` 配置和当前数据集检查结果整理。基础权重已下载并校验：文件大小为 14,467,165,872 字节，SHA-256 与 Hugging Face 文件清单一致，LeRobot 可读取 `pi05` 配置及三相机输入特征。PaliGemma tokenizer 访问许可现已生效，六个 tokenizer/processor 文件已下载；`tokenizer.json` 可解析，含 257,152 个词表项。80,000 步 ACT 训练已完成，最终 checkpoint 是 `teaching_recordings/act-teleop-80000/checkpoints/080000/pretrained_model`；该模型用测试双摄画面完成了离线推理 smoke check 并返回有限六轴动作，没有驱动实机。Pi0.5 训练尚未启动：当前共享 LeRobot 环境未安装 `transformers`/`tokenizers`，且本机显存不足以微调 Pi0.5。
+更新日期：2026-12-07。本文按本机 LeRobot `pi05_base` 配置和当前数据集检查结果整理。基础权重已下载并校验：文件大小为 14,467,165,872 字节，SHA-256 与 Hugging Face 文件清单一致，LeRobot 可读取 `pi05` 配置及三相机输入特征。PaliGemma tokenizer 访问许可现已生效，六个 tokenizer/processor 文件已下载；`tokenizer.json` 可解析，含 257,152 个词表项。80,000 步 ACT 训练已完成，最终 checkpoint 是 `teaching_recordings/act-teleop-80000/checkpoints/080000/pretrained_model`；该模型用测试双摄画面完成了离线推理 smoke check 并返回有限六轴动作，没有驱动实机。Pi0.5 训练尚未启动：已建隔离环境 `pi05` 并验证 LoRA 结构，但本机 15 GB 内存无法完成 14 GB fp32 checkpoint 的整表加载（进程被 OOM kill）；16 GB 显存也不适合完整 LoRA 训练。
 
 ## 现有数据
 
@@ -35,6 +35,18 @@
 
 命令行映射约定是“数据集键 → checkpoint 键”；训练时用 `--policy.pretrained_path` 加载权重、`--policy.type=pi05` 创建数据集对应配置，并传入 `--rename_map` 与 `--policy.empty_cameras=1`。训练前先跑一个小批次，确认图像槽、任务文本、六维状态/动作归一化以及反归一化输出都匹配，再开完整训练。官方说明 Pi0.5 默认要求状态和动作统计中有 `q01`/`q99`；本地数据目前已有这些字段，但应在预检时检查其范围和异常值。
 
+
+## 本机 LoRA 环境与加载限制（2026-12-07）
+
+- 隔离 Conda 环境：`pi05`（从 `LeRobot` 克隆，Python 3.12.16，torch 2.15.0+cu132，CUDA 可用，LeRobot 0.7.1 editable）
+- 新增依赖：`transformers 5.22.2`、`tokenizers 0.23.3`、`peft 0.22.0`、`scipy 1.18.1`、`sentencepiece 0.2.3`
+- `tokenizers` 是 HuggingFace 的 Python 包（Rust 实现），`transformers` 依赖它；`teaching_recordings/pi05_tokenizer` 不是包，而是 PaliGemma 的 tokenizer **数据文件**。本地 tokenizer 已用 `AutoTokenizer.from_pretrained` 读通，`GemmaTokenizer` 词表 257,152。
+- LoRA 用 LeRobot 原生 PEFT：`--peft.method_type=LORA`、`--peft.r=16`、`--peft.lora_alpha=32`。pi0.5 默认目标是 action expert 的 q/v 和 `action_in_proj`/`action_out_proj`/`time_mlp_*`；meta device 验证可训练参数约 **1.35 M / 4.14 B（0.03%）**，base 全部冻结。
+- 本地 tokenizer 适配：`python/prepare_pi05_local_checkpoint.py` 生成 `teaching_recordings/pi05_base_local`（权重软链，不复制 14 GB；`policy_preprocessor.json` 的 tokenizer 指向本地目录）。`make_pre_post_processors` 可在离线环境加载。
+- LoRA 启动脚本：`python/train_pi05_lora.sh`，包含 `bfloat16`、gradient checkpointing、`empty_cameras=1`、两路相机 rename_map、`eval_split=0.1` 和 LoRA 参数。
+- **本机阻塞**：pi0.5 的 stock 加载器会先构造完整模型，再 `load_file` 读入 14 GB fp32 state dict；本机 15 GB 内存 + 9 GB swap 仍在加载阶段被 OOM kill（GPU 未被占满）。16 GB 显存即使能加载，完整 LoRA 训练也偏紧。
+- 推荐：在 **≥40 GB 显存、≥64 GB 内存** 的机器上跑脚本（24 GB 显存 + 32 GB 内存可试小 batch）。如必须本机，需要单独实现 bf16 流式加载（meta 初始化 + 逐 tensor copy）或 QLoRA 4-bit，属于额外工程，不是 LeRobot 默认路径。
+
 ## 训练环境和硬件
 
 LeRobot 文档将 Pi0.5 列在大型 VLA 的显存级别，估算约 24–40 GB；本机 RTX 4060 Ti 只有 16 GB，不适合作为 Pi0.5 微调目标。官方提供的 Pi0.5 示例使用 `bfloat16`、gradient checkpointing；仅训练 action expert、冻结视觉/语言部分能进一步降低显存，但不能据此保证 16 GB 卡可运行。建议使用至少 40 GB 的 GPU 做小批次基准，再确定训练步数和耗时。
@@ -68,10 +80,10 @@ rename_map=<上面的两路相机映射>
 
 ## 未完成前置项
 
-1. 已完成：`teaching_recordings/pi05_base/model.safetensors` 已核对官方文件大小和 SHA-256；显式导入 LeRobot Pi0.5 配置类后确认 `config.type=pi05`、相机槽位可读。尚未把 14.5 GB 权重加载进显存。
+1. 已完成：`teaching_recordings/pi05_base/model.safetensors` 已核对官方文件大小和 SHA-256；显式导入 LeRobot Pi0.5 配置类后确认 `config.type=pi05`、相机槽位可读。本机尝试加载时因 15 GB 内存不足以容纳完整 fp32 state dict 被 OOM kill，尚未进入训练前向。
 2. 已完成：账号获准访问 [PaliGemma 3B tokenizer](https://huggingface.co/google/paligemma-3b-pt-224)，必需 tokenizer/processor 文件下载到 `teaching_recordings/pi05_tokenizer/`。未将 token 保存到代码或仓库。
-3. 若要训练或部署 Pi0.5，在隔离环境中安装 LeRobot 的 `.[pi]` 依赖，避免改动已用于 ACT 的共享 LeRobot 环境。
-4. 在合适显存的硬件上做数据/processor 预检和 500 步显存基准，再决定训练步数及是否启动计费作业。
+3. 已完成：隔离环境 `pi05` 已安装 `transformers`/`tokenizers`/`peft`/`scipy`/`sentencepiece`，LoRA 结构在 meta device 验证通过（约 1.35 M 可训练参数）；本机加载仍受 15 GB 内存限制。
+4. 待办：在 ≥40 GB 显存、≥64 GB 内存的机器上运行 `python/train_pi05_lora.sh` 做数据/processor 预检和 500–1000 步 LoRA baseline；或实现本机 bf16 流式加载/QLoRA 方案。
 
 ## 官方资料
 
