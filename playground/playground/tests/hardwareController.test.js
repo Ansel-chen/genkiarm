@@ -238,3 +238,12 @@ test('partial PID update is displayed as actual rows and is never reported as al
   await assert.rejects(f.c.pid_set({P:32,I:2,D:32}),/PID未全部确认/);
   assert.equal(f.c.snapshot().pid.rows[0].I,2);assert.equal(f.c.snapshot().pid.rows[2].I,0);
 });
+
+test('ACT targets outside a software limit are clamped instead of aborting',async()=>{
+  const f=fixture();await f.c.connect();
+  await f.c.runActTarget([0,0,0,-500,0,0]);
+  const sent=f.calls.find(x=>x.op==='act_target');
+  assert.equal(sent.args.angles[3],JOINT_LIMITS[3][0]);
+  const clips=f.c.snapshot().lastActClip.clips;
+  assert.ok(clips.some(item=>item.joint===4&&item.applied===JOINT_LIMITS[3][0]));
+});

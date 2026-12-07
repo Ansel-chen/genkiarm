@@ -22,13 +22,15 @@ export function setupActInferencePanel(request, stopManualControls) {
     start.disabled=busy||!models.length||!hardware.online||!hardware.connected||!hardware.owned||hardware.teleop||
       hardware.running||hardware.planning||!!hardware.stopWarning||!!hardware.deviceFaults?.length;
     stop.disabled=busy||!hardware.online||!hardware.owned;
+    const clip=hardware.actRun?.clip;
+    const clipNote=clip?.clips?.length?` · ${clip.clips.map(item=>`${item.joint}号限位`).join('、')}已钳位`:'';
     status.textContent=running
       ? (hardware.actRun.error||({
           loading:'正在加载本地 ACT 模型并连接双摄…',
           starting:'正在初始化 ACT 推理…',
           running:`ACT 正在推理和执行 · 队列 ${hardware.actRun.queued ?? 0} 步`,
           stopping:'正在停止 ACT…',
-        }[hardware.actRun.phase]||'ACT 正在运行'))
+        }[hardware.actRun.phase]||'ACT 正在运行')+clipNote)
       : error||(hardware.connected
           ? `${models.find(item=>item.id===model.value)?.label||'本地ACT checkpoint'} · 前视与腕部图像 · 六轴动作`
           : '连接机械臂后直接运行本地 ACT 模型。');

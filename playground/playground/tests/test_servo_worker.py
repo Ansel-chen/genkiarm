@@ -287,3 +287,20 @@ class TeleopProfileTests(unittest.TestCase):
     def test_readback_mismatch_is_reported_instead_of_silently_slow_teleop(self):
         with self.assertRaisesRegex(RuntimeError, '速度/加速度未生效'):
             self._run(phase=12, readback_speed=228)
+
+class ActClampTests(unittest.TestCase):
+    def setUp(self):
+        worker.max_torque = {i: 1000 for i in range(1, 7)}
+        worker.prepared = set(range(1, 7))
+
+    def test_act_target_beyond_limit_is_clamped_and_reported(self):
+        captured = {}
+        live = [dict(id=i, status=0, voltage=6.9, torque=1, alarm_message='',
+                     position=2048, moving=0) for i in range(1, 7)]
+        with patch.object(worker, 'sync_positions', lambda positions, **kw: captured.update(positions)):
+            result = worker.run_act_target([0, 0, 0, -500, 0, 0], live)
+        self.assertEqual(result['angles'][3], -102)
+        self.assertEqual(result['clipped'][0]['joint'], 4)
+        expected = round(2048 + (-102 + worker.POLICY['zeroOffsetsDeg'][3]) *
+                         worker.POLICY['directions'][3] * 4096 / 360)
+        self.assertEqual(captured[4], expected)

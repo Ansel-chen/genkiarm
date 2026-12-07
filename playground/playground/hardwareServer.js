@@ -118,7 +118,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       if (client.bufferedAmount > 128 * 1024) continue;
       send(client, { type: 'state', ...state, owned: client === owner, available: true,
       teleop: teleop && { phase: teleop.phase },
-      actRun: actRun && { phase: actRun.phase, queued: actRun.actions.length, error: actRun.error },
+      actRun: actRun && { phase: actRun.phase, queued: actRun.actions.length, error: actRun.error, clip: actRun.clip },
       actModels: availableActModels().map(({ id, label }) => ({ id, label })),
       teleopRecording: client === owner && teleopRecording ? {
         phase: teleopRecording.phase, count: teleopRecording.count, fps: teleopRecording.recorder?.fps,
@@ -364,7 +364,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     if(!existsSync(join(checkpoint,'model.safetensors'))) {
       throw new Error('找不到所选 ACT checkpoint 的 model.safetensors');
     }
-    const session = { socket, phase:'starting', actions:[], busy:false, dispatched:false, error:null };
+    const session = { socket, phase:'starting', actions:[], busy:false, dispatched:false, error:null, clip:null };
     actRun=session;
     broadcast();
     void initializeActRun(session,checkpoint);
@@ -450,6 +450,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       if(!controller.updatedAt || now-controller.updatedAt>250)throw new Error('六轴反馈过期，ACT 推理已停止');
       const action=session.actions.shift();
       await controller.runActTarget(action);
+      session.clip=controller.lastActClip;
       session.nextActionAt=now+session.actionIntervalMs;
       session.dispatched=true;
       return;

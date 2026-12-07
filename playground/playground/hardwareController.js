@@ -39,13 +39,13 @@ export class HardwareController {
     this.samples = []; this.targets = null; this.updatedAt = 0; this.error = null;
     this.readDurationMs = 0; this.sampleIntervalMs = 0; this.readErrorCount = 0; this.lastReadFault = null;
     this.deviceFaults = []; this.faultGeneration = 0; this.faultKey = ''; this.stopWarning = null; this.hasIssuedMotion = false;
-    this.pid = null; this.pidUpdatedAt = 0;
+    this.pid = null; this.pidUpdatedAt = 0; this.lastActClip = null;
   }
   snapshot() {
     return { connected: this.connected, running: this.running, planning: this.planning, targets: this.targets,
       xyz_mm: this.xyz, kinematicsError: this.kinematicsError, cartesianTarget: this.cartesianTarget,
       updatedAt: this.updatedAt, error: this.error, deviceFaults: this.deviceFaults, faultGeneration: this.faultGeneration, stopWarning: this.stopWarning,
-      pid: this.pid, pidUpdatedAt: this.pidUpdatedAt,
+      pid: this.pid, pidUpdatedAt: this.pidUpdatedAt, lastActClip: this.lastActClip,
       readErrorCount: this.readErrorCount, lastReadFault: this.lastReadFault,
       readDurationMs: this.readDurationMs, sampleHz: this.updatedAt && this.now()-this.updatedAt <= 1000 && this.sampleIntervalMs > 0 ? 1000 / this.sampleIntervalMs : null,
       samples: this.samples.map(s => ({ ...s, angle: jointAngle(s.position, s.id - 1) })) };
@@ -176,8 +176,14 @@ export class HardwareController {
     if(!this.updatedAt||this.now()-this.updatedAt>500)throw new Error('ACT从臂反馈已过期');
     this.assertNoDeviceFaults();
     const epoch=++this.epoch;this.planning=false;this.targets=null;this.cartesianTarget=null;
-    const positions=targetPositions(angles);
-    await this.io.call('act_target',{angles,live:this.samples});
+    // A learned policy can overshoot an application limit by a fraction of a
+    // degree. Clamp that axis and keep running instead of aborting the whole
+    // run; the UI reports which axes were clamped.
+    const clamped=angles.map((value,index)=>Math.min(JOINT_LIMITS[index][1],Math.max(JOINT_LIMITS[index][0],value)));
+    const clips=angles.flatMap((value,index)=>value===clamped[index]?[]:[{joint:index+1,requested:value,applied:clamped[index]}]);
+    this.lastActClip=clips.length?{at:this.now(),clips}:null;
+    const positions=targetPositions(clamped);
+    await this.io.call('act_target',{angles:clamped,live:this.samples});
     this.checkAction(epoch);
     this.targets=positions;this.hasIssuedMotion=true;this.running=true;
     return this.poll({calculatePosition:false});

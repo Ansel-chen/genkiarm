@@ -299,12 +299,14 @@ def run_pose(positions, speeds=None, live=None, before_write=None, *, min_voltag
 def run_act_target(angles, live=None):
     if not isinstance(angles,list) or len(angles)!=6 or any(type(v) not in (int,float) or not math.isfinite(v) for v in angles):
         raise ValueError('ACT六轴目标无效')
-    positions=[]
+    positions=[];applied=[];clipped=[]
     for index,angle in enumerate(angles):
         minimum,maximum=POLICY['jointLimits'][index]
-        if not minimum<=angle<=maximum:
-            raise ValueError(f'ACT目标{index+1}号超出软件限位 {minimum}°～{maximum}°')
-        raw=round(2048 + (angle + POLICY['zeroOffsetsDeg'][index]) * POLICY['directions'][index] * 4096 / 360)
+        target=min(max(angle,minimum),maximum)
+        if target!=angle:
+            clipped.append(dict(joint=index+1,requested=angle,applied=target))
+        applied.append(target)
+        raw=round(2048 + (target + POLICY['zeroOffsetsDeg'][index]) * POLICY['directions'][index] * 4096 / 360)
         if not 0<=raw<=4095:raise ValueError('ACT目标超出舵机编码器范围')
         positions.append(raw)
     if live is None:
@@ -326,7 +328,7 @@ def run_act_target(angles, live=None):
             for item in enabling:
                 write(item['id'],40,1)
         sync_positions({sid:position for sid,position in enumerate(positions,1)},maximum_speed=True)
-        return {'sent':True,'positions':positions,'angles':angles}
+        return {'sent':True,'positions':positions,'angles':applied,'clipped':clipped}
     except Exception as error:
         failure=RuntimeError(str(error));failure.motion_uncertain=True
         try:stop_motion()
