@@ -31,8 +31,8 @@
     <light name="key" pos="0.30 0.10 0.85" dir="-0.2 0 -1" directional="true" diffuse="0.9 0.9 0.9"/>
     <light name="fill" pos="-0.2 0.3 0.6" dir="0.2 0 -1" directional="true" diffuse="0.35 0.35 0.35"/>
     <geom name="table" type="box" pos="0.22 0.12 -0.015" size="0.42 0.30 0.015" material="wood" contype="1" conaffinity="1"/>
-    <geom name="a4_paper" type="box" pos="0.2485 0.125 0.0015" size="0.1485 0.105 0.0015" material="paper" contype="1" conaffinity="1" friction="0.9 0.02 0.001"/>
-    <camera name="front" pos="0.25 0.125 0.62" fovy="48" resolution="640 480"/>
+    <geom name="a4_paper" type="box" pos="0.2325 0.185 0.0015" size="0.1485 0.105 0.0015" material="paper" contype="1" conaffinity="1" friction="0.9 0.02 0.001"/>
+    <camera name="front" pos="0.2325 0.185 0.62" fovy="48" resolution="640 480"/>
     <body name="Base" pos="0 0 0">
       <geom name="base_visual" type="mesh" mesh="AAA" material="white" group="1" contype="0" conaffinity="0"/>
       <geom name="base_col" type="box" pos="0.0039 0 0.033" size="0.0398 0.0597 0.033" rgba="0 0 0 0" group="3" contype="2" conaffinity="1"/>
@@ -75,29 +75,29 @@
         </body>
       </body>
     </body>
-    <body name="box" pos="0.43 0.125 0">
+    <body name="box" pos="0.43 0.185 0">
       <geom name="box_base" type="box" pos="0 0 0.003" size="0.05 0.05 0.003" material="paper" contype="1" conaffinity="1"/>
       <geom name="box_wall_n" type="box" pos="0 0.048 0.030" size="0.05 0.002 0.030" material="paper" contype="1" conaffinity="1"/>
       <geom name="box_wall_s" type="box" pos="0 -0.048 0.030" size="0.05 0.002 0.030" material="paper" contype="1" conaffinity="1"/>
       <geom name="box_wall_e" type="box" pos="0.048 0 0.030" size="0.002 0.05 0.030" material="paper" contype="1" conaffinity="1"/>
       <geom name="box_wall_w" type="box" pos="-0.048 0 0.030" size="0.002 0.05 0.030" material="paper" contype="1" conaffinity="1"/>
     </body>
-    <body name="ball" pos="0.20 0.10 0.021">
+    <body name="ball" pos="0.20 0.17 0.021">
       <freejoint/>
       <geom name="ball_geom" type="sphere" size="0.020" material="blue" contype="3" conaffinity="1" friction="1.5 0.02 0.001"/>
       <inertial pos="0 0 0" mass="0.010" diaginertia="1.6e-6 1.6e-6 1.6e-6"/>
     </body>
-    <body name="usb" pos="0.29 0.155 0.005">
+    <body name="usb" pos="0.29 0.22 0.005">
       <freejoint/>
       <geom name="usb_geom" type="box" size="0.0257 0.0107 0.0042" material="black" contype="3" conaffinity="1" friction="1.2 0.02 0.001"/>
       <inertial pos="0 0 0" mass="0.008" diaginertia="4.7e-7 1.9e-6 2.2e-6"/>
     </body>
-    <body name="tape" pos="0.235 0.175 0.010">
+    <body name="tape" pos="0.235 0.24 0.010">
       <freejoint/>
       <geom name="tape_geom" type="cylinder" size="0.0285 0.009" material="tape" contype="3" conaffinity="1" friction="1.0 0.02 0.001"/>
       <inertial pos="0 0 0" mass="0.030" diaginertia="1.8e-5 1.8e-5 2.7e-5"/>
     </body>
-    <body name="tissue" pos="0.305 0.095 0.011">
+    <body name="tissue" pos="0.305 0.15 0.011">
       <freejoint/>
       <geom name="tissue_geom" type="box" size="0.050 0.025 0.010" material="tissue" contype="3" conaffinity="1" friction="1.0 0.02 0.001"/>
       <inertial pos="0 0 0" mass="0.020" diaginertia="1.8e-6 5.2e-6 6.5e-6"/>
@@ -112,6 +112,6 @@
     <position name="act_grip" joint="grip" kp="80" forcerange="-20 20" ctrlrange="0 0.05"/>
   </actuator>
   <keyframe>
-    <key name="home" qpos="0.181 0.061 0.938 1.126 -0.2 0.03" ctrl="0.181 0.061 0.938 1.126 -0.2 0.03"/>
+    <key name="home" qpos="0.468 0.418 0.794 0.776 -0.105 0.03" ctrl="0.468 0.418 0.794 0.776 -0.105 0.03"/>
   </keyframe>
 </mujoco>
