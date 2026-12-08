@@ -1,0 +1,24 @@
+# Runtime data, datasets and model weights are intentionally not committed.
+teaching_recordings/
+**/teaching_recordings/
+datasets/
+outputs/
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.mp4
+*.avi
+*.bag
+*.log
+
+# Local build/runtime artifacts
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+.DS_Store
