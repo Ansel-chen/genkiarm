@@ -1,0 +1,44 @@
+# GenkiArm A4 MuJoCo 场景
+
+本目录是基于当前实机照片和实物尺寸搭建的 MuJoCo 原型。目标是先跑通
+「A4 纸上随机放物体 → 机械臂抓取 → 放进纸盒」的场景，再迁移到 Isaac Sim。
+
+## 运行
+
+```bash
+conda activate mujoco
+MUJOCO_GL=egl python sim_mujoco/render_scene.py --camera front
+```
+
+依赖：`mujoco`, `numpy`, `Pillow`。无显示器时使用 EGL；本机已测试
+`mujoco 4.1.0 + RTX 4060 Ti 16GB` 渲染。
+
+## 场景参数（米）
+
+- 工作台：0.84 × 0.60 m
+- A4：0.297 × 0.210 × 0.0015 m，横向摆放
+- A4 左边距底座约 0.10 m（底座右边约 0.044 m，留约两根手指）
+- A4 前边距底座中心约 0.02 m（一根手指）
+- 纸盒：外约 0.100 × 0.100 × 0.060 m，壁厚 0.002 m，开口朝上，中心约 (0.43, 0.125)
+- 小球：直径 0.040 m，质量 10 g
+- U 盘：Kioxia TransMemory U301，51.4 × 21.4 × 8.4 mm（含盖），约 8 g
+- 透明胶：晨光 18 mm × 30 y；外径按 57 mm、内芯 25 mm、宽 18 mm 建模，质量 30 g
+- 纸巾：按 100 × 50 × 20 mm 软抽纸包建模，质量 20 g；如果实物是单张纸/卷纸，需要改参数
+- 前视相机：A4 上方约 0.62 m 俯视，640 × 480
+- 腕部相机：夹爪坐标系内，480 × 640（当前位置仍需标定）
+
+## 当前状态
+
+- 场景可加载、可无头渲染；机器人 URDF 的 6 个视觉 STL 已导入
+- 第 1–5 轴为铰链，第 6 轴改为夹爪开合滑轨；夹爪为两指近似
+- 物体为自由刚体，纸盒/桌面/A4 有碰撞
+- **还没有完成自动抓取和演示数据生成**；下一步要调夹爪、腕部相机和脚本化抓取
+- URDF 原本只有 visual，没有 collision/inertial；这里用简化碰撞盒补上
+- 迁移 Isaac Sim 时，场景参数、物体尺寸、动作定义和数据结构可复用，但仍需
+  URDF→USD、材质/物理参数、相机标定和渲染域随机化
+
+## 尺寸来源
+
+- Kioxia U301：<https://www.kioxia.com.cn/zh-cn/personal/usb-flash-drive/transmemory-u301.html>
+- 晨光 18 mm × 30 y 透明胶：<https://btb.nbdeli.com/Goods/ItemDetail_153076259_40.htm>
+- 纸巾单张规格参考（包装尺寸为估算）：<https://mall.ec.chng.com.cn/item?productId=21300145>
