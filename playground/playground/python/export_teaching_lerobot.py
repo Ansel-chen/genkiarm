@@ -51,15 +51,28 @@ def camera_timestamps(directory, camera, ct, views):
     return capture_times
 
 
-def frame_images(directory, row, views):
+def square_pad(image, size):
+    """Match pi0.5's resize-with-pad preprocessing: keep aspect ratio, pad black."""
+    width, height = image.size
+    scale = min(size / width, size / height)
+    resized = image.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", (size, size), (0, 0, 0))
+    canvas.paste(resized, ((size - resized.width) // 2, (size - resized.height) // 2))
+    return canvas
+
+
+def frame_images(directory, row, views, image_size=0):
     files = row["images"] if len(views) == 2 else {"front": row["image"]}
     images = {}
     for view in views:
         with Image.open(directory / files[view]) as rgb:
-            image = np.array(rgb.convert("RGB"))
-        if image.shape != IMAGE_SHAPES[view]:
-            raise ValueError(f"{directory.name} 的 {view} 画面尺寸错误：{image.shape}")
-        images[f"observation.images.{view}"] = image
+            image = rgb.convert("RGB")
+            if image.size != (IMAGE_SHAPES[view][1], IMAGE_SHAPES[view][0]):
+                raise ValueError(f"{directory.name} 的 {view} 画面尺寸错误：{image.size}")
+            if image_size:
+                image = square_pad(image, image_size)
+            array = np.array(image)
+        images[f"observation.images.{view}"] = array
     return images
 
 
@@ -86,7 +99,7 @@ def teleop_motion_onset(actions, timestamps):
     return None, None
 
 
-def aligned_frames(directory, limits, views, mode="hand", fps=FPS):
+def aligned_frames(directory, limits, views, mode="hand", fps=FPS, image_size=0):
     joints, jt = read_log(directory / "joints.jsonl")
     camera, ct = read_log(directory / "camera.jsonl")
     angles = np.asarray([row["angle_deg"] for row in joints])
@@ -117,7 +130,7 @@ def aligned_frames(directory, limits, views, mode="hand", fps=FPS):
             raise ValueError(f"{directory.name} 的双摄画面与遥操作反馈时间无法同步")
         for camera_i, servo_i in zip(selected, servo_indices):
             yield (angles[servo_i].astype(np.float32), commands[servo_i].astype(np.float32),
-                   frame_images(directory, camera[camera_i], views))
+                   frame_images(directory, camera[camera_i], views, image_size))
         return
 
     times = np.arange(max(jt[0], ct[0]), min(jt[-1], ct[-1]), 1000.0 / FPS)
@@ -129,7 +142,7 @@ def aligned_frames(directory, limits, views, mode="hand", fps=FPS):
     if np.any(np.abs(capture_times[closest] - times[:, None]) > 75):
         raise ValueError(f"{directory.name} 的摄像头画面与关节时间无法同步")
     for i, frame_index in enumerate(closest[:-1]):
-        yield state[i], state[i+1], frame_images(directory, camera[frame_index], views)
+        yield state[i], state[i+1], frame_images(directory, camera[frame_index], views, image_size)
 
 
 def main():
@@ -138,7 +151,10 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--task", help="统一覆盖片段任务描述；手动示教需要指定")
     parser.add_argument("--mode", choices=("hand", "teleop"), default="hand")
+    parser.add_argument("--image-size", type=int, default=0, help="optional square image size, e.g. 224; preserves aspect ratio with black padding")
     args = parser.parse_args()
+    if args.image_size not in (0, 224):
+        parser.error("--image-size must be 0 or 224")
     from lerobot.datasets import LeRobotDataset
 
     policy = json.loads((Path(__file__).resolve().parents[1] / "hardwarePolicy.json").read_text())
@@ -174,7 +190,7 @@ def main():
         "observation.state": {"dtype":"float32", "shape":(6,), "names":JOINTS},
         "action": {"dtype":"float32", "shape":(6,), "names":JOINTS},
         **{f"observation.images.{view}": {
-            "dtype":"image", "shape":IMAGE_SHAPES[view], "names":["height","width","channels"],
+            "dtype":"image", "shape":((args.image_size, args.image_size, 3) if args.image_size else IMAGE_SHAPES[view]), "names":["height","width","channels"],
         } for view in views},
     }
     if args.output.exists():
@@ -197,7 +213,7 @@ def main():
                 episode_states = []
                 before_frames = dataset.meta.total_frames
                 try:
-                    for state, target, images in aligned_frames(episode, limits, views, args.mode, dataset_fps):
+                    for state, target, images in aligned_frames(episode, limits, views, args.mode, dataset_fps, args.image_size):
                         dataset.add_frame({"observation.state":state, "action":target, **images, "task":task})
                         episode_states.append({"frame_index":before_frames + len(episode_states),
                                                "observation.state":state.tolist(),
