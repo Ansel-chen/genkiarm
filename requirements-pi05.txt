@@ -1,0 +1,10 @@
+# LeRobot must be installed from its source tree (0.7.1 compatible).
+# torch is selected by the CUDA image; project requires torch>=2.7,<2.16.
+transformers==5.22.2
+peft==0.22.0
+datasets==5.2.0
+accelerate==1.16.0
+huggingface_hub>=1.31.0,<3.0.0
+numpy==2.2.6
+sentencepiece>=0.2.0,<0.3.0
+scipy>=1.14.0,<2.0.0

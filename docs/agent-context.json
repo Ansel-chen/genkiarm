@@ -1,0 +1,42 @@
+{
+  "updated": "2026-12-08T23:55:00+08:00",
+  "repo": "https://github.com/Ansel-chen/genkiarm",
+  "visibility": "public",
+  "local_project": "/home/chen/项目/黑马机械臂",
+  "code_repo": "/home/chen/项目/黑马机械臂/视频资料/代码/urdf_learn",
+  "data_dir": "/home/chen/项目/黑马机械臂/视频资料/代码/urdf_learn/playground/playground/teaching_recordings",
+  "data": {
+    "raw_complete": {"ball": 129, "tape": 117, "usb_retired": 68, "old_blue_yellow": 55},
+    "exported_224": {
+      "path": "teaching_recordings/lerobot-teleop-ball-tape-224-20261208",
+      "episodes": 227,
+      "ball": 114,
+      "tape": 113,
+      "frames": 53181,
+      "tasks": 2,
+      "size_gb": 4.87,
+      "rejected": 19,
+      "reject_reason": "camera fps 22.1-23.7 below 25"
+    }
+  },
+  "training": {
+    "current_adapter": null,
+    "old_multi_25k": {
+      "path": "teaching_recordings/pi05-lora-multi-25k",
+      "note": "old USB+volley data, not usable",
+      "eval_loss": 0.0419
+    }
+  },
+  "sim": {
+    "muJoCo": "4.1.0",
+    "objects": ["ball", "tape"],
+    "usb": "removed",
+    "physical_grasp": "not stable",
+    "scripted_pick": "kinematic bootstrap"
+  },
+  "cloud": {
+    "attempt": "A800 80GB, 50GB data disk",
+    "status": "stopped",
+    "blocker": "slow local upload and HF egress quota"
+  }
+}
