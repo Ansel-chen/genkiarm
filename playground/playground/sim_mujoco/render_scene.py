@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 from PIL import Image
 
-HOME = np.deg2rad([26.82, 23.95, 45.52, 44.49, -6.03, 0.0])
+HOME = np.deg2rad([50.86, 6.30, 59.10, 68.34, -15.13, 0.0])
 
 
 def main():
