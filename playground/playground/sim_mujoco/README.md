@@ -5,6 +5,15 @@
 
 ## 运行
 
+交互式 3D 窗口（本机有显示器时）：
+
+```bash
+conda activate mujoco
+python sim_mujoco/view_scene.py
+```
+
+只渲染图片（无显示器）：
+
 ```bash
 conda activate mujoco
 MUJOCO_GL=egl python sim_mujoco/render_scene.py --camera front
@@ -24,7 +33,7 @@ MUJOCO_GL=egl python sim_mujoco/render_scene.py --camera front
 - 小球：直径 0.040 m，质量 10 g
 - U 盘：Kioxia TransMemory U301，51.4 × 21.4 × 8.4 mm（含盖），约 8 g
 - 透明胶：晨光 18 mm × 30 y；外径按 57 mm、内芯 25 mm、宽 18 mm 建模，质量 30 g
-- 纸巾：按 100 × 50 × 20 mm 软抽纸包建模，质量 20 g；如果实物是单张纸/卷纸，需要改参数
+- 纸巾：已确认是软抽纸包，按 100 × 50 × 20 mm、质量 20 g 建模
 - 前视相机：A4 上方约 0.62 m 俯视，640 × 480
 - 腕部相机：夹爪坐标系内，480 × 640（当前位置仍需标定）
 
