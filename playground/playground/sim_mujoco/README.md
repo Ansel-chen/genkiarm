@@ -50,6 +50,15 @@ python sim_mujoco/scripted_pick.py --object ball
 python sim_mujoco/scripted_pick.py --object tape
 ```
 
+实时 3D 查看当前脚本流程：
+
+```bash
+python sim_mujoco/watch_grasp.py --object ball
+python sim_mujoco/watch_grasp.py --object tape
+```
+
+窗口会依次显示接近、下降、闭合、抬起和放入盒子。当前仍是运动学保持/放置，物理夹持还没调通。
+
 两物体抓放序列总览：
 
 ```bash
