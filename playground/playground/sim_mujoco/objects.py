@@ -6,7 +6,6 @@ import numpy as np
 
 OBJECTS = {
     'ball': {'body': 'ball', 'pos': (0.040, 0.170, 0.021)},
-    'usb': {'body': 'usb', 'pos': (0.130, 0.220, 0.005)},
     'tape': {'body': 'tape', 'pos': (0.075, 0.240, 0.010)},
 }
 PARK = (5.0, 5.0, -1.0)

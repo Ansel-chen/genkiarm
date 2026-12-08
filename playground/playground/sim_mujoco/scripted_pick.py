@@ -69,14 +69,14 @@ def main():
     data.qpos[:5] = q; data.ctrl[:5] = q; grip(0.015)
     mujoco.mj_forward(model, data)
     x, y, z = OBJECTS[args.object]['pos']
-    go((x, y, z + 0.12), 0.015, 350)
-    go((x, y, z + 0.020), 0.015, 350)
-    grip(0.0)
+    go((x, y, z + 0.12), 0.025, 350)
+    go((x, y, z + 0.020), 0.025, 350)
+    grip(0.020)
     for _ in range(200):
         mujoco.mj_step(model, data)
     offset = data.qpos[qadr:qadr + 3] - data.body('zhua').xpos
     print('attach offset', np.round(offset, 4))
-    go((x, y, z + 0.16), 0.0, 400)
+    go((x, y, z + 0.16), 0.020, 400)
     hold(offset)
     go((0.27, 0.185, 0.16), 0.0, 500)
     go((0.27, 0.185, 0.095), 0.0, 400)

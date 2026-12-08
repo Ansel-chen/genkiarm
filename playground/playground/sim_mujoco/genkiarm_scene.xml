@@ -89,11 +89,6 @@
       <geom name="ball_geom" type="mesh" mesh="ball_mesh" material="blue" contype="3" conaffinity="1" friction="1.2 0.02 0.001" condim="3"/>
       <inertial pos="0 0 0" mass="0.010" diaginertia="1.6e-6 1.6e-6 1.6e-6"/>
     </body>
-    <body name="usb" pos="0.13 0.22 0.005">
-      <freejoint/>
-      <geom name="usb_geom" type="box" size="0.0257 0.0107 0.0042" material="black" contype="3" conaffinity="1" friction="1.2 0.02 0.001"/>
-      <inertial pos="0 0 0" mass="0.008" diaginertia="4.7e-7 1.9e-6 2.2e-6"/>
-    </body>
     <body name="tape" pos="0.075 0.24 0.010">
       <freejoint/>
       <geom name="tape_visual" type="mesh" mesh="tape_ring" material="tape" group="1" contype="0" conaffinity="0"/>

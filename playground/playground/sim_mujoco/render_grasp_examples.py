@@ -85,7 +85,7 @@ def run_one(name):
 
 def main():
     rows = []
-    for name in ('ball', 'usb', 'tape'):
+    for name in ('ball', 'tape'):
         frames = run_one(name)
         row = Image.new('RGB', (480 * 5, 360 + 34), 'white')
         for i, im in enumerate(frames):
@@ -93,7 +93,7 @@ def main():
             ImageDraw.Draw(row).text((i * 480 + 8, 8), STAGES[i], fill='black')
         ImageDraw.Draw(row).text((8, 18), name.upper(), fill='black')
         rows.append(row)
-    sheet = Image.new('RGB', (480 * 5, (360 + 34) * 3), 'white')
+    sheet = Image.new('RGB', (480 * 5, (360 + 34) * len(rows)), 'white')
     for i, row in enumerate(rows):
         sheet.paste(row, (0, i * (360 + 34)))
     out = Path(__file__).with_name('renders') / 'grasp_examples.png'

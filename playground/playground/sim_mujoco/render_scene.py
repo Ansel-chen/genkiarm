@@ -16,7 +16,7 @@ HOME = np.deg2rad([50.86, 6.30, 59.10, 68.34, -15.13, 0.0])
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--camera', default='front')
-    parser.add_argument('--object', choices=('ball', 'usb', 'tape'), default='ball')
+    parser.add_argument('--object', choices=('ball', 'tape'), default='ball')
     parser.add_argument('--out', default='sim_mujoco/renders/front.png')
     parser.add_argument('--width', type=int, default=640)
     parser.add_argument('--height', type=int, default=480)

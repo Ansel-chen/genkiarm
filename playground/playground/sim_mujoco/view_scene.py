@@ -17,7 +17,7 @@ HOME = np.deg2rad([50.86, 6.30, 59.10, 68.34, -15.13, 0.0])
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--object', choices=('ball', 'usb', 'tape'), default='ball')
+    parser.add_argument('--object', choices=('ball', 'tape'), default='ball')
     args = parser.parse_args()
     model = mujoco.MjModel.from_xml_path(str(Path(__file__).with_name('genkiarm_scene.xml')))
     data = mujoco.MjData(model)
