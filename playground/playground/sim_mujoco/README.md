@@ -32,9 +32,28 @@ MUJOCO_GL=egl python sim_mujoco/render_scene.py --camera front
 - 纸盒：外约 0.100 × 0.100 × 0.060 m，壁厚 0.002 m，开口朝上，中心约 (0.43, 0.125)
 - 小球：直径 0.040 m，质量 10 g
 - U 盘：Kioxia TransMemory U301，51.4 × 21.4 × 8.4 mm（含盖），约 8 g
-- 透明胶：晨光 18 mm × 30 y；外径 57 mm、内径 25 mm、宽 18 mm，半透明蓝色
+- 透明胶：晨光 18 mm × 30 y；实测外径 50 mm、内径 26 mm、宽 18 mm，半透明蓝色
 - 前视相机：A4 上方约 0.62 m 俯视，640 × 480
 - 腕部相机：夹爪坐标系内，480 × 640（当前位置仍需标定）
+
+## 每次只放一个物体
+
+`render_scene.py` 和 `view_scene.py` 支持 `--object ball|usb|tape`。未被选中的物体会被移到远离桌面的位置，因此桌面上实际只有一个物体。
+
+```bash
+python sim_mujoco/view_scene.py --object tape
+python sim_mujoco/render_scene.py --object usb --camera front
+```
+
+## 脚本单物体抓放
+
+```bash
+python sim_mujoco/scripted_pick.py --object ball
+```
+
+该脚本会完成：移动到物体上方 → 下降 → 闭合夹爪 → 抬升 → 移到盒子上方 → 放置。
+
+**注意：** 目前物理夹持仍未调通，脚本用运动学保持和运动学放置来先产出可视化演示，不是完整的接触物理抓取。这样做是为了先建立数据流程；物理夹持还要继续调。
 
 ## 当前状态
 
