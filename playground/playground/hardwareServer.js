@@ -11,6 +11,7 @@ import { startTeleopRecorder } from './teleopRecorder.js';
 import { createKinematicsService } from './kinematicsService.js';
 import { createCameraPreview } from './cameraPreviewService.js';
 import { createActInference } from './actInferenceService.js';
+import { createPi05Inference } from './pi05InferenceService.js';
 
 const motionOps = ['run', 'run_xyz', 'run_gamepad', 'standby'];
 const pidOps = ['pid_read', 'pid_set', 'pid_restore'];
@@ -26,8 +27,12 @@ function availableActModels() {
   if (Date.now() - actModelsCache.at < 2000) return actModelsCache.models;
   const models = [];
   let dirs = [];
-  try { dirs = readdirSync(RECORDINGS_DIR, { withFileTypes: true }).filter(entry => entry.isDirectory() && entry.name.startsWith('act-')); } catch {}
+  try {
+    dirs = readdirSync(RECORDINGS_DIR, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && (entry.name.startsWith('act-') || entry.name.startsWith('pi05-')));
+  } catch {}
   for (const dir of dirs) {
+    const family = dir.name.startsWith('pi05-') ? 'pi05' : 'act';
     const root = join(RECORDINGS_DIR, dir.name, 'checkpoints');
     let checkpoints = [];
     try { checkpoints = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()); } catch { continue; }
@@ -35,9 +40,15 @@ function availableActModels() {
       const path = join(root, checkpoint.name, 'pretrained_model');
       try {
         const config = JSON.parse(readFileSync(join(path, 'config.json'), 'utf8'));
-        if (config.type !== 'act' || !existsSync(join(path, 'model.safetensors'))) continue;
+        if (family === 'act') {
+          if (config.type !== 'act' || !existsSync(join(path, 'model.safetensors'))) continue;
+        } else {
+          if (config.type !== 'pi05' || !existsSync(join(path, 'adapter_config.json')) ||
+              !existsSync(join(path, 'adapter_model.safetensors'))) continue;
+        }
         const id = `${dir.name}/checkpoints/${checkpoint.name}/pretrained_model`;
-        models.push({ id, label: `${dir.name} · ${checkpoint.name} 步`, path });
+        const suffix = family === 'pi05' ? ' · π0.5' : '';
+        models.push({ id, label: `${dir.name} · ${checkpoint.name} 步${suffix}`, path, family });
       } catch {}
     }
   }
@@ -94,7 +105,7 @@ export function serializeServoIo(raw) {
   let tail = Promise.resolve();
   return { call(op,args) { const work = tail.then(() => raw.call(op,args)); tail = work.catch(() => {}); return work; }, close() { void tail.finally(() => raw.close()); } };
 }
-export function attachHardwareServer(http, { ioFactory = createServoWorker, kinematicsFactory = createKinematicsService, recordingFactory, replayLoader, cameraPreviewFactory = createCameraPreview, teleopRecorderFactory = startTeleopRecorder, actInferenceFactory = createActInference, pollMs = HARDWARE_TICK_MS } = {}) {
+export function attachHardwareServer(http, { ioFactory = createServoWorker, kinematicsFactory = createKinematicsService, recordingFactory, replayLoader, cameraPreviewFactory = createCameraPreview, teleopRecorderFactory = startTeleopRecorder, actInferenceFactory = createActInference, pi05InferenceFactory = createPi05Inference, pollMs = HARDWARE_TICK_MS } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   let io; let kinematics; let controller; let stopTask = null; let owner = null; let busy = false; let heartbeat = 0; let closed = false;
   let cameraPreview = null;
@@ -125,7 +136,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
       actCamera: actWorker && actWorker.socket === client && actWorker.camera ? {
         fps: actWorker.camera.fps, frame: actWorker.frame, token: actWorker.token, ready: !!actWorker.preview,
       } : null,
-      actModels: availableActModels().map(({ id, label }) => ({ id, label })),
+      actModels: availableActModels().map(({ id, label, family }) => ({ id, label, family })),
       teleopRecording: client === owner && teleopRecording ? {
         phase: teleopRecording.phase, count: teleopRecording.count, fps: teleopRecording.recorder?.fps,
       } : null,
@@ -356,19 +367,22 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     broadcast();
     return session.closing;
   }
-  async function ensureActWorker(socket, checkpoint) {
-    if (actWorker && actWorker.checkpoint === checkpoint && !actWorker.worker?.error) {
+  async function ensureActWorker(socket, checkpoint, family = 'act', task = 'u盘放入盒中') {
+    if (actWorker && actWorker.checkpoint === checkpoint && actWorker.family === family && !actWorker.worker?.error) {
       actWorker.socket = socket;
+      actWorker.task = task;
+      actWorker.worker.setTask?.(task);
       return actWorker;
     }
-    if (actWorker) await closeActWorker('切换 ACT checkpoint');
+    if (actWorker) await closeActWorker('切换推理模型');
     const state = {
-      checkpoint, socket, worker: null, ready: null, readyDone: false,
+      checkpoint, family, task, socket, worker: null, ready: null, readyDone: false,
       camera: null, preview: null, frame: 0, token: randomUUID(),
       session: null, error: null,
     };
-    const worker = actInferenceFactory({
-      checkpoint,
+    const factory = family === 'pi05' ? pi05InferenceFactory : actInferenceFactory;
+    const worker = factory({
+      checkpoint, task,
       onChunk: chunk => handleActChunk(state, chunk),
       onError: (message, options) => handleActError(state, message, options?.recoverable === true),
       onCamera: update => handleActCamera(state, update),
@@ -457,11 +471,22 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     const choices = availableActModels();
     const selected = args.model || choices.find(model => model.id === 'act-teleop-5000/checkpoints/005000/pretrained_model')?.id || choices[0]?.id;
     const choice = choices.find(model => model.id === selected);
-    if (!choice) throw new Error('没有可运行的本地 ACT checkpoint，请先完成 ACT 训练');
+    if (!choice) throw new Error('没有可运行的本地模型，请先完成训练');
     const checkpoint = choice.path;
-    if (!existsSync(join(checkpoint, 'model.safetensors'))) throw new Error('找不到所选 ACT checkpoint 的 model.safetensors');
-    const state = await ensureActWorker(socket, checkpoint);
-    const session = { socket, phase: 'starting', actions: [], busy: false, dispatched: false, error: null, clip: null, worker: state.worker };
+    const family = choice.family || 'act';
+    if (family === 'pi05') {
+      if (!existsSync(join(checkpoint, 'adapter_config.json')) ||
+          !existsSync(join(checkpoint, 'adapter_model.safetensors'))) {
+        throw new Error('找不到所选 pi0.5 checkpoint 的 LoRA adapter');
+      }
+    } else if (!existsSync(join(checkpoint, 'model.safetensors'))) {
+      throw new Error('找不到所选 ACT checkpoint 的 model.safetensors');
+    }
+    const task = family === 'pi05'
+      ? (typeof args.task === 'string' && args.task.trim() ? args.task.trim() : 'u盘放入盒中')
+      : null;
+    const state = await ensureActWorker(socket, checkpoint, family, task || 'u盘放入盒中');
+    const session = { socket, family, task, phase: 'starting', actions: [], busy: false, dispatched: false, error: null, clip: null, worker: state.worker };
     state.session = session;
     if (typeof state.worker.reset === 'function' && !state.worker.reset()) {
       await closeActWorker('ACT 推理进程已退出');
@@ -470,7 +495,7 @@ export function attachHardwareServer(http, { ioFactory = createServoWorker, kine
     actRun = session;
     broadcast();
     void initializeActSession(state, session);
-    return { phase: 'starting', model: selected, warm: state.readyDone };
+    return { phase: 'starting', model: selected, family, warm: state.readyDone };
   }
   async function stopActRun(reason = 'ACT 推理已停止') {
     const session = actRun;

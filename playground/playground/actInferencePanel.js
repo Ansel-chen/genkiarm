@@ -1,7 +1,7 @@
 export function setupActInferencePanel(request, stopManualControls) {
   const el=id=>document.getElementById(id);
   const start=el('actInferenceStart'), stop=el('actInferenceStop'), close=el('actInferenceClose'), status=el('actInferenceStatus');
-  const model=el('actInferenceModel');
+  const model=el('actInferenceModel'), task=el('actInferenceTask'), taskRow=el('actInferenceTaskRow');
   const views=el('actInferenceViews'), front=el('actInferenceFront'), wrist=el('actInferenceWrist');
   const cameraStatus=el('actInferenceCameraStatus');
   let hardware={},busy=false,error='',modelSignature='';
@@ -22,11 +22,17 @@ export function setupActInferencePanel(request, stopManualControls) {
       const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
       model.innerHTML=models.map(item=>`<option value="${escape(item.id)}">${escape(item.label)}</option>`).join('');
       if(models.some(item=>item.id===previous))model.value=previous;
+      else if(models.some(item=>item.id==='pi05-lora-multi-25k/checkpoints/024000/pretrained_model'))model.value='pi05-lora-multi-25k/checkpoints/024000/pretrained_model';
       else if(models.some(item=>item.id==='act-teleop-5000/checkpoints/005000/pretrained_model'))model.value='act-teleop-5000/checkpoints/005000/pretrained_model';
       modelSignature=signature;
     }
     model.disabled=running||busy||!models.length;
-    if(!models.length)model.innerHTML='<option>未找到本地 ACT checkpoint</option>';
+    const selected=models.find(item=>item.id===model.value);
+    if(taskRow){
+      taskRow.hidden=selected?.family!=='pi05';
+      if(task)task.disabled=running||busy;
+    }
+    if(!models.length)model.innerHTML='<option>未找到本地模型</option>';
     start.hidden=running;
     stop.hidden=!running;
     close.hidden=running||!hardware.actWarm;
@@ -55,20 +61,22 @@ export function setupActInferencePanel(request, stopManualControls) {
       ? (hardware.actRun.error||({
           loading:'正在加载本地 ACT 模型并连接双摄…',
           starting:'正在初始化 ACT 推理…',
-          running:`ACT 正在推理和执行 · 队列 ${hardware.actRun.queued ?? 0} 步`,
-          stopping:'正在停止 ACT…',
-        }[hardware.actRun.phase]||'ACT 正在运行')+clipNote)
+          running:`模型正在推理和执行 · 队列 ${hardware.actRun.queued ?? 0} 步`,
+          stopping:'正在停止推理…',
+        }[hardware.actRun.phase]||'模型正在运行')+clipNote)
       : error||(hardware.connected
           ? `${models.find(item=>item.id===model.value)?.label||'本地ACT checkpoint'} · ${hardware.actReady?'模型已加载，可直接开始':(hardware.actWarm?'模型加载中…':'前视与腕部图像 · 六轴动作')}`
           : '连接机械臂后直接运行本地 ACT 模型。');
   }
   async function run(op){
+    const selected=(Array.isArray(hardware.actModels)?hardware.actModels:[]).find(item=>item.id===model.value);
     busy=true;error='';render();
     if(op==='act_start')stopManualControls();
-    try{await request(op,op==='act_start'?{model:model.value}:{});}
+    try{await request(op,op==='act_start'?{model:model.value,...(selected?.family==='pi05'?{task:task?.value||'u盘放入盒中'}:{})}:{});}
     catch(e){error=e.message;}
     finally{busy=false;render();}
   }
+  model.addEventListener('change',render);
   start.addEventListener('click',()=>void run('act_start'));
   stop.addEventListener('click',()=>void run('act_stop'));
   close.addEventListener('click',()=>void run('act_release'));
