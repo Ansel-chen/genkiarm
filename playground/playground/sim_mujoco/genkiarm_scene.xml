@@ -14,6 +14,7 @@
     <mesh name="EEE" file="EEE.stl"/>
     <mesh name="FFF" file="FFF.stl"/>
     <mesh name="tape_ring" file="../../../sim_mujoco/assets/tape_ring.stl"/>
+    <mesh name="ball_mesh" file="../../../sim_mujoco/assets/ball.stl"/>
     <material name="white" rgba="0.94 0.94 0.92 1"/>
     <material name="wood" rgba="0.42 0.25 0.12 1"/>
     <material name="paper" rgba="0.97 0.97 0.95 1"/>
@@ -25,7 +26,7 @@
   </asset>
   <default>
     <joint damping="0.8" armature="0.002" limited="true"/>
-    <geom friction="1.2 0.02 0.001" condim="3"/>
+    <geom friction="6.0 0.1 0.001" condim="3"/>
     <motor ctrlrange="-1 1" gear="1"/>
   </default>
   <worldbody>
@@ -60,12 +61,14 @@
                 <body name="zhua" pos="0 -0.0132 0.021">
                   <geom name="zhua_visual" type="mesh" mesh="FFF" material="white" group="1" contype="0" conaffinity="0"/>
                   <camera name="wrist" pos="0 0 0.020" euler="3.14159 0 0" fovy="70" resolution="480 640"/>
-                  <body name="finger_left" pos="0 -0.010 0.050">
-                    <geom name="finger_left_col" type="box" size="0.008 0.004 0.025" rgba="0 0 0 0" group="3" contype="2" conaffinity="1"/>
+                  <site name="gripper_tip" pos="0 0 0.0968" size="0.004" rgba="1 0 0 1"/>
+                  <body name="finger_left" pos="0 -0.010 0.110">
+                    <joint name="grip_left" type="slide" axis="0 -1 0" range="0 0.025"/>
+                    <geom name="finger_left_col" type="box" size="0.008 0.004 0.022" rgba="0 0 0 0" group="3" contype="2" conaffinity="1"/>
                   </body>
-                  <body name="finger_right" pos="0 0.010 0.050">
-                    <joint name="grip" type="slide" axis="0 1 0" range="0 0.05"/>
-                    <geom name="finger_right_col" type="box" size="0.008 0.004 0.025" rgba="0 0 0 0" group="3" contype="2" conaffinity="1"/>
+                  <body name="finger_right" pos="0 0.010 0.110">
+                    <joint name="grip_right" type="slide" axis="0 1 0" range="0 0.025"/>
+                    <geom name="finger_right_col" type="box" size="0.008 0.004 0.022" rgba="0 0 0 0" group="3" contype="2" conaffinity="1"/>
                   </body>
                 </body>
               </body>
@@ -83,7 +86,7 @@
     </body>
     <body name="ball" pos="0.04 0.17 0.021">
       <freejoint/>
-      <geom name="ball_geom" type="sphere" size="0.020" material="blue" contype="3" conaffinity="1" friction="1.5 0.02 0.001"/>
+      <geom name="ball_geom" type="mesh" mesh="ball_mesh" material="blue" contype="3" conaffinity="1" friction="1.2 0.02 0.001" condim="3"/>
       <inertial pos="0 0 0" mass="0.010" diaginertia="1.6e-6 1.6e-6 1.6e-6"/>
     </body>
     <body name="usb" pos="0.13 0.22 0.005">
@@ -104,9 +107,10 @@
     <position name="act_rotation3" joint="Rotation3" kp="120" forcerange="-30 30" ctrlrange="-1.763 1.763"/>
     <position name="act_rotation4" joint="Rotation4" kp="120" forcerange="-30 30" ctrlrange="-1.780 1.780"/>
     <position name="act_rotation5" joint="Rotation5" kp="80" forcerange="-15 15" ctrlrange="-1.658 1.658"/>
-    <position name="act_grip" joint="grip" kp="80" forcerange="-20 20" ctrlrange="0 0.05"/>
+    <position name="act_grip_left" joint="grip_left" kp="80" forcerange="-20 20" ctrlrange="0 0.025"/>
+    <position name="act_grip_right" joint="grip_right" kp="80" forcerange="-20 20" ctrlrange="0 0.025"/>
   </actuator>
   <keyframe>
-    <key name="home" qpos="0.888 0.110 1.032 1.193 -0.264 0.03" ctrl="0.888 0.110 1.032 1.193 -0.264 0.03"/>
+    <key name="home" qpos="0.888 0.110 1.032 1.193 -0.264 0.015 0.015" ctrl="0.888 0.110 1.032 1.193 -0.264 0.015 0.015"/>
   </keyframe>
 </mujoco>
