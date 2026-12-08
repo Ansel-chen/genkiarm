@@ -49,6 +49,15 @@ python sim_mujoco/render_scene.py --object usb --camera front
 
 ```bash
 python sim_mujoco/scripted_pick.py --object ball
+python sim_mujoco/scripted_pick.py --object usb
+python sim_mujoco/scripted_pick.py --object tape
+```
+
+三物体抓放序列总览：
+
+```bash
+python sim_mujoco/render_grasp_examples.py
+# -> sim_mujoco/renders/grasp_examples.png
 ```
 
 该脚本会完成：移动到物体上方 → 下降 → 闭合夹爪 → 抬升 → 移到盒子上方 → 放置。
